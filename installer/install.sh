@@ -292,12 +292,8 @@ patch_plugy_ini() {
         found_param = 1
       } else if (sec == "SAVEPATH" && mode == "copy") {
         if (!found_act) {
-          printf "ActiveSavePathChange=1%s\n", file_cr
+          printf "ActiveSavePathChange=0%s\n", file_cr
           found_act = 1
-        }
-        if (!found_path) {
-          printf "SavePath=save\\%s\n", file_cr
-          found_path = 1
         }
       }
     }
@@ -376,17 +372,8 @@ patch_plugy_ini() {
       }
       if (mode == "copy" && sec == "SAVEPATH" && tolower(line) ~ /^[ \t]*activesavepathchange[ \t]*=/) {
         if (!found_act) {
-          printf "ActiveSavePathChange=1%s\n", cr
+          printf "ActiveSavePathChange=0%s\n", cr
           found_act = 1
-        } else {
-          printf "%s%s\n", line, cr
-        }
-        next
-      }
-      if (mode == "copy" && sec == "SAVEPATH" && tolower(line) ~ /^[ \t]*savepath[ \t]*=/) {
-        if (!found_path) {
-          printf "SavePath=save\\%s\n", cr
-          found_path = 1
         } else {
           printf "%s%s\n", line, cr
         }
@@ -403,7 +390,7 @@ patch_plugy_ini() {
         printf "%s[LAUNCHING]%sParam=-direct -txt%s", eol, eol, eol
       }
       if (mode == "copy" && !seen_savepath) {
-        printf "%s[SAVEPATH]%sActiveSavePathChange=1%sSavePath=save\\%s", eol, eol, eol, eol
+        printf "%s[SAVEPATH]%sActiveSavePathChange=0%s", eol, eol, eol
       }
     }
   ' "$ini" > "$tmp"; then

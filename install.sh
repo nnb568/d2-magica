@@ -237,8 +237,7 @@ patch_plugy_ini() {
       } else if (sec == "GENERAL") {
         if (!dll_present && !has_dllto && !added_dll) printf "DllToLoad=MagickaMod.dll%s\n", crlf
       } else if (sec == "SAVEPATH") {
-        if (!has_act) printf "ActiveSavePathChange=1%s\n", crlf
-        if (!has_path) printf "SavePath=save\\%s\n", crlf
+        if (!has_act) printf "ActiveSavePathChange=0%s\n", crlf
       }
       sec = ""
     }
@@ -315,9 +314,7 @@ patch_plugy_ini() {
           l = substr(l, 1, index(l, "=")) append_dll(v)
           added_dll = 1
         } else if (sec == "SAVEPATH" && ll ~ /^[[:space:]]*activesavepathchange[[:space:]]*=/) {
-          l = substr(l, 1, index(l, "=")) "1"
-        } else if (sec == "SAVEPATH" && ll ~ /^[[:space:]]*savepath[[:space:]]*=/) {
-          l = substr(l, 1, index(l, "=")) "save\\"
+          l = substr(l, 1, index(l, "=")) "0"
         }
         printf "%s%s%s\n", bom[i], l, eol
       }
@@ -332,8 +329,7 @@ patch_plugy_ini() {
       }
       if (!seen_savepath) {
         printf "[SAVEPATH]%s\n", crlf
-        printf "ActiveSavePathChange=1%s\n", crlf
-        printf "SavePath=save\\%s\n", crlf
+        printf "ActiveSavePathChange=0%s\n", crlf
       }
     }
   ' < "$src" > "$dst"

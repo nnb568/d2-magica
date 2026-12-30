@@ -377,9 +377,10 @@ function Patch-PlugyIni([string]$Path, [string]$PatchMode) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         return
     }
+    $targetSavePath = ([System.IO.Path]::GetDirectoryName($Path).TrimEnd('\')) + "\save\"
     if ($DryRunFlag) {
         if ($PatchMode -eq "copy") {
-            Write-Say "[dry-run] patch '$Path' (DllToLoad += MagickaMod.dll, Param += -direct -txt, SavePath=save\)"
+            Write-Say "[dry-run] patch '$Path' (DllToLoad += MagickaMod.dll, Param += -direct -txt, SavePath=$targetSavePath)"
         } else {
             Write-Say "[dry-run] patch '$Path' (DllToLoad += MagickaMod.dll, Param += -direct -txt)"
         }
@@ -450,7 +451,7 @@ function Patch-PlugyIni([string]$Path, [string]$PatchMode) {
                 $foundAct = $true
             }
             if (-not $foundPath) {
-                $out.Add("SavePath=save\")
+                $out.Add("SavePath=$targetSavePath")
                 $foundPath = $true
             }
         }
@@ -538,7 +539,7 @@ function Patch-PlugyIni([string]$Path, [string]$PatchMode) {
 
         if ($PatchMode -eq "copy" -and $sec -eq "SAVEPATH" -and $line -match '^\s*SavePath\s*=') {
             if (-not $foundPath) {
-                $out.Add("SavePath=save\")
+                $out.Add("SavePath=$targetSavePath")
                 $foundPath = $true
             } else {
                 $out.Add($line)
@@ -565,7 +566,7 @@ function Patch-PlugyIni([string]$Path, [string]$PatchMode) {
         $out.Add("")
         $out.Add("[SAVEPATH]")
         $out.Add("ActiveSavePathChange=1")
-        $out.Add("SavePath=save\")
+        $out.Add("SavePath=$targetSavePath")
     }
 
     $result = [string]::Join($eol, $out.ToArray())

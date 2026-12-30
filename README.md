@@ -88,7 +88,7 @@ https://github.com/user-attachments/assets/a5020b9e-22e4-428f-b068-8a4f3b193fea
 | **Diablo II: LoD 1.13c** | Required | `D2Client.dll` version `1.0.13.60` |
 | [**PlugY 14.03**](https://github.com/haxifix/PlugY/releases) | Required | Loads `MagickaMod.dll` via `PlugY.ini` `DllToLoad=` |
 | [**D2GL**](https://github.com/bayaraa/d2gl) | Tested & Recommended | OpenGL renderer, shaders, 60+ FPS; includes `0xAC` dark-panel fix |
-| **D2FPS / SGD2FreeRes** | Tested & Supported | High FPS and widescreen HUD/Grimoire layout |
+| [**D2FPS**](https://github.com/Jarcho/d2-rs) / [**SGD2FreeRes**](https://github.com/mir-diablo-ii-tools/SlashGaming-Diablo-II-Free-Resolution) | Tested & Supported | High FPS and widescreen HUD/Grimoire layout |
 | [**D2DX**](https://github.com/bolrog/d2dx) | Untested | Uses standard D2gfx/D2Win calls — should work, feedback welcome |
 
 ## Installation

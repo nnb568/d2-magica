@@ -23,8 +23,11 @@
 
 > Design and engineering documentation is available in [`docs/`](docs/) — see [Documentation](#documentation).
 
+> [!WARNING]
+> **Very Early Prototype:** This mod is in a super early experimental stage. It has **not** been tested beyond the first couple of locations — and honestly, it hasn't been thoroughly tested even there. Expect bugs, crashes, balance issues, and rough edges. Use **Copy mode** (default) and back up your `save/` folder before trying it.
+
 > [!NOTE]
-> **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 157 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
+> **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 157 automated unit tests in CI.
 
 ## Gameplay & Screenshots
 

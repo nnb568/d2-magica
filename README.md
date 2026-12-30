@@ -23,7 +23,7 @@
 
 **Diablo II: Magicka** is a 32-bit C++ DLL mod for **Diablo II: Lord of Destruction 1.13c**. Combine elements into custom spells, cast them as beams, projectiles, shields, armors, wards, or weapon imbuements, and fight solo or with up to 8 players in native TCP/IP multiplayer.
 
-> Russian design documentation is available in [`docs/`](docs/) — see [Documentation](#documentation).
+> Design and engineering documentation is available in [`docs/`](docs/) — see [Documentation](#documentation).
 
 > [!NOTE]
 > **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 151 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
@@ -157,12 +157,13 @@ This builds `build/MagickaMod.dll`, runs the tests, and creates `dist/d2-magica-
 
 ## Documentation
 
-Russian-language design and engineering docs live in [`docs/`](docs/):
+Design and engineering docs live in [`docs/`](docs/) and [`offsets/`](offsets/):
 
 - [`docs/magicka_spec.md`](docs/magicka_spec.md) — specification index, `src/` mapping, and implementation status
 - [`docs/CHANGELOG_STATE.md`](docs/CHANGELOG_STATE.md) — recent session summaries, open audit items, and known issues
 - [`docs/CODE_INDEX.md`](docs/CODE_INDEX.md) — section and function index with line numbers for large C++ files
 - [`docs/spec/`](docs/spec/) — detailed element, spell, status, Magick, VFX, and progression specs
+- [`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md) — verified Diablo II 1.13c offsets, ordinals, and structure layouts
 
 ## Legal / Fan-Mod Disclaimer
 

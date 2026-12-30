@@ -1,16 +1,16 @@
-# Спецификация Magicka 1 и порт для D2
+# Magicka 1 Specification & Diablo II Port
 
-Модульная спецификация объединяет декомпиляцию `Magicka.exe` и аудит игрового процесса Magicka 1.
+This modular specification combines decompilation of `Magicka.exe` with a gameplay audit of Magicka 1.
 
-| Файл | Область | Файлы `src/` | Статус реализации |
+| File | Scope | `src/` Files | Implementation Status |
 |---|---|---|---|
-| [01 — Элементы и управление](spec/01_elements_queue_controls.md) | Элементы, очередь, реакции и ввод | `src/core/magicka_core.{hpp,cpp}`, `src/client/input_hook.cpp` | [~] Очередь из 5 слотов, комбо и удержание для charge/channel готовы; штраф `SpeedMultiplier` −12%/слот и анимации/направление каста ожидают реализации |
-| [02 — Формы и комбинации](spec/02_spell_forms_and_combos.md) | `SpellType`, типы каста, щиты, броня, варды и объекты мира | `src/core/magicka_core.cpp`, `src/server/spell_executor.cpp`, `src/server/spell_world.cpp` | [x] Все `SpellType`, Force/Area/Self/Weapon, щиты/броня/варды/мины/стены/штормы/Boost и Friendly Fire реализованы |
-| [03 — Урон и статусы](spec/03_damage_statuses_balance.md) | Формулы, реакции статусов, дождь и баланс D2 | `src/core/magicka_core.cpp`, `src/server/spell_world.cpp`, `src/server/spell_executor.cpp`, `src/server/damage_hook.cpp` | [~] Формулы Defines, реакции статусов, Rain, масштабирование по уровню/HP D2 и Friendly Fire готовы; Burning Panic ожидает реализации |
-| [04 — Магики](spec/04_magicks.md) | Рецепты и эффекты 34 Магиков | `src/core/magicka_core.cpp`, `src/server/spell_executor.cpp` | [~] Все 34 распознаются `MagickTree`; на сервере исполняются 14 из 34 |
-| [05 — VFX, HUD и адаптация D2](spec/05_vfx_hud_and_d2_adaptations.md) | Графика, интерфейс, мост клиента/сервера и адаптации | `src/client/vfx_renderer.cpp`, `src/client/vfx_sprites_atlas.{hpp,cpp}`, `src/client/hud_hook.cpp`, `src/shared/cast_bridge.hpp`, `src/shared/vfx_sprites.hpp` | [~] 3 DC6-атласа VFX, 15 `CastEffectKinds`, HUD-плашки/бары, `Missiles.txt` `ClientSend=1` и SFX-хук готовы; 2D Beam Crossing ожидает реализации |
-| [06 — Апгрейды и прогрессия](spec/06_upgrades_and_progression.md) | Система прокачки: Скиллы, Гримуар Магиков, Арканум, баланс D2 и интеграция | `src/core/upgrades.{hpp,cpp}`, `src/shared/cast_bridge.hpp`, `src/server/upgrade_store.{hpp,cpp}`, `src/server/spell_{world,executor}.cpp`, `src/client/upgrade_ui.{hpp,cpp}` | [x] Реализованы 3 вкладки Гримуара (`T`/`K`), 8 Стихий + 6 Форм (0/10), 14 открываемых Магиков (0/1 с тирами), 6 пассивок Арканума (0/5), кривая `1.058`, D2-статы/шмот, сайдкар `<Char>.magicka.json` и Respec |
+| [01 — Elements and Controls](spec/01_elements_queue_controls.md) | Elements, queue, reactions, and input | `src/core/magicka_core.{hpp,cpp}`, `src/client/input_hook.cpp` | [~] 5-slot queue, combos, and hold-to-charge/channel are done; `SpeedMultiplier` −12%/slot penalty and cast animations/facing are pending |
+| [02 — Spell Forms and Combos](spec/02_spell_forms_and_combos.md) | `SpellType`, cast types, shields, armor, wards, and world objects | `src/core/magicka_core.cpp`, `src/server/spell_executor.cpp`, `src/server/spell_world.cpp` | [x] All `SpellType` forms, Force/Area/Self/Weapon, shields/armor/wards/mines/walls/storms/Boost, and Friendly Fire are implemented |
+| [03 — Damage and Statuses](spec/03_damage_statuses_balance.md) | Formulas, status reactions, rain, and D2 balance | `src/core/magicka_core.cpp`, `src/server/spell_world.cpp`, `src/server/spell_executor.cpp`, `src/server/damage_hook.cpp` | [~] `Defines` formulas, status reactions, Rain, D2 level/HP scaling, and Friendly Fire are done; Burning Panic is pending |
+| [04 — Magicks](spec/04_magicks.md) | Recipes and effects of all 34 Magicks | `src/core/magicka_core.cpp`, `src/server/spell_executor.cpp` | [~] All 34 are recognized by `MagickTree`; 14 of 34 are executed on the server |
+| [05 — VFX, HUD, and D2 Adaptations](spec/05_vfx_hud_and_d2_adaptations.md) | Graphics, UI, client/server bridge, and adaptations | `src/client/vfx_renderer.cpp`, `src/client/vfx_sprites_atlas.{hpp,cpp}`, `src/client/hud_hook.cpp`, `src/shared/cast_bridge.hpp`, `src/shared/vfx_sprites.hpp` | [~] 3 DC6 VFX atlases, 15 `CastEffectKinds`, HUD badges/bars, `Missiles.txt` `ClientSend=1`, and SFX hook are done; 2D Beam Crossing is pending |
+| [06 — Upgrades and Progression](spec/06_upgrades_and_progression.md) | Progression system: Skills, Magicks Grimoire, Arcanum, D2 balance, and integration | `src/core/upgrades.{hpp,cpp}`, `src/shared/cast_bridge.hpp`, `src/server/upgrade_store.{hpp,cpp}`, `src/server/spell_{world,executor}.cpp`, `src/client/upgrade_ui.{hpp,cpp}` | [x] 3 Grimoire tabs (`T`/`K`), 8 Elements + 6 Forms (0/10), 14 unlockable Magicks (0/1 with tiers), 6 Arcanum passives (0/5), `1.058` curve, D2 stats/gear, `<Char>.magicka.json` sidecar, and Respec are implemented |
 
-**Статусы:** [x] реализовано; [~] реализовано частично; [ ] не реализовано.
+**Status legend:** [x] implemented; [~] partially implemented; [ ] not implemented.
 
-См. также: [журнал состояния](CHANGELOG_STATE.md) · [индекс кода](CODE_INDEX.md).
+See also: [Development State & Changelog](CHANGELOG_STATE.md) · [Code Index](CODE_INDEX.md).

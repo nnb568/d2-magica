@@ -1,12 +1,12 @@
-# Элементы, очередь и управление — Magicka 1
+# Elements, Queue, and Controls — Magicka 1
 
-Сверка с декомпиляцией `assets_raw/bin/Magicka.exe`. Для механик, управления и обратной связи аудит оригинальной игры имеет приоритет над Magickapedia.
+Verified against decompilation of `assets_raw/bin/Magicka.exe`. For mechanics, controls, and feedback, the original game audit takes precedence over Magickapedia.
 
-## Элементы (`Magicka.Elements`)
+## Elements (`Magicka.Elements`)
 
-8 базовых элементов набираются клавишами; `Ice` и `Steam` составные; `Poison` служебный (NPC/посохи), с клавиатуры не набирается.
+8 basic elements are queued via hotkeys; `Ice` and `Steam` are composite elements; `Poison` is internal (NPCs/staves) and cannot be queued from the keyboard.
 
-| Элемент | QWERTY | Битовая маска | Индекс | Группы масок |
+| Element | QWERTY | Bitmask | Index | Mask Groups |
 |---|---:|---:|---:|---|
 | Earth (`Physical`) | `D` | `0x001` | 0 | `Basic`, `Instant`, `InstantPhysical`, `PhysicalElements` |
 | Water | `Q` | `0x002` | 1 | `Basic`, `StatusEffects` |
@@ -18,95 +18,95 @@
 | Shield | `E` | `0x080` | 7 | `Basic`, `Defensive`, `ShieldElements` |
 | Ice | `Q+R` | `0x100` | 8 | `Instant`, `InstantPhysical`, `PhysicalElements` |
 | Steam | `Q+F` | `0x200` | 9 | `Instant`, `InstantNonPhysical`, `StatusEffects` |
-| Poison | — | `0x400` | 10 | `StatusEffects` (только NPC/посохи) |
+| Poison | — | `0x400` | 10 | `StatusEffects` (NPCs/staves only) |
 
-Составные маски: `PhysicalElements = Earth | Ice = 0x101`; `Beams = Arcane | Life = 0x060`; `StatusEffects = Water | Cold | Fire | Life | Steam | Poison = 0x64E`; `Instant = Earth | Lightning | Arcane | Life | Ice | Steam = 0x371`; `InstantNonPhysical = Lightning | Arcane | Life | Steam = 0x270`.
+Composite masks: `PhysicalElements = Earth | Ice = 0x101`; `Beams = Arcane | Life = 0x060`; `StatusEffects = Water | Cold | Fire | Life | Steam | Poison = 0x64E`; `Instant = Earth | Lightning | Arcane | Life | Ice | Steam = 0x371`; `InstantNonPhysical = Lightning | Arcane | Life | Steam = 0x270`.
 
-## Аннигиляция и слияние
+## Annihilation and Fusion
 
-### Аннигиляция (`SpellManager.Opposites`)
+### Annihilation (`SpellManager.Opposites`)
 
-При встрече оба элемента удаляются.
+When paired in the queue, both elements are removed.
 
-| Пара | Реакция / примечание |
+| Pair | Reaction / Notes |
 |---|---|
-| `Water` ↔ `Lightning` | Аннигиляция; `Steam` и `Ice` с `Lightning` не аннигилируют |
-| `Earth` ↔ `Lightning` | Аннигиляция; `Ice` с `Lightning` не аннигилирует |
-| `Fire` ↔ `Cold` | Аннигиляция |
-| `Life` ↔ `Arcane` | Аннигиляция |
-| `Shield` ↔ `Shield` | Аннигиляция; максимум один `Shield` в очереди |
+| `Water` ↔ `Lightning` | Annihilation; `Steam` and `Ice` do not annihilate with `Lightning` |
+| `Earth` ↔ `Lightning` | Annihilation; `Ice` does not annihilate with `Lightning` |
+| `Fire` ↔ `Cold` | Annihilation |
+| `Life` ↔ `Arcane` | Annihilation |
+| `Shield` ↔ `Shield` | Annihilation; at most one `Shield` can exist in the queue |
 
-`SpellManager.InclusiveOpposites` (пересечение лучей `Railgun`) дополнительно содержит `Fire` ↔ `Water`.
+`SpellManager.InclusiveOpposites` (used for `Railgun` beam crossing) additionally includes `Fire` ↔ `Water`.
 
-### Слияние / распад (`SpellManager.Combinable`, `Revertable`, `Spell.operator +`)
+### Fusion / Reversion (`SpellManager.Combinable`, `Revertable`, `Spell.operator +`)
 
-| Операция | Пара | Результат | Lightning |
+| Operation | Pair | Result | Lightning |
 |---|---|---|---|
-| Слияние (`Combinable`) | `Water + Fire` | `Steam` (1 слот) | Совместим |
-| Слияние (`Combinable`) | `Water + Cold` | `Ice` (1 слот) | Совместим |
-| Распад (`Revertable`) | `Ice + Fire` | `Water` (1 слот) | Если уже в очереди, аннигиляция только при следующем проходе |
-| Распад (`Revertable`) | `Steam + Cold` | `Water` (1 слот) | Аналогично |
+| Fusion (`Combinable`) | `Water + Fire` | `Steam` (1 slot) | Compatible |
+| Fusion (`Combinable`) | `Water + Cold` | `Ice` (1 slot) | Compatible |
+| Reversion (`Revertable`) | `Ice + Fire` | `Water` (1 slot) | If already in queue, annihilation only occurs on a subsequent pass |
+| Reversion (`Revertable`) | `Steam + Cold` | `Water` (1 slot) | Same as above |
 
-## Пять слотов (`SpellManager.TryAddToQueue`)
+## Five-Slot Queue (`SpellManager.TryAddToQueue`)
 
-`Defines.SPELL_QUECAP = 5`. `FindOpposites`, `FindRevertables`, `FindCombines` ищут справа налево — от `iLastIndex` к `0`. Порядок проходов: **аннигиляция → распад → слияние**.
+`Defines.SPELL_QUECAP = 5`. `FindOpposites`, `FindRevertables`, and `FindCombines` scan right-to-left — from `iLastIndex` down to `0`. Pass order: **annihilation → reversion → fusion**.
 
 ```text
 function TryAddToQueue(queue, maxCount=5, newSpell):
     if queue.Count < maxCount:
         queue.Add(newSpell)
         // FindOppositesAndCombinables(queue)
-        // Проход 1: аннигиляция (справа налево)
+        // Pass 1: annihilation (right to left)
         for i = queue.Count - 1 downto 0:
             j = FindOpposites(queue, i - 1, queue[i].Element)
             if j >= 0:
                 queue.RemoveAt(j)
                 i--
                 queue.RemoveAt(i)
-        // Проход 2: распад (справа налево)
+        // Pass 2: reversion (right to left)
         for i = queue.Count - 1 downto 0:
             j = FindRevertables(queue, i - 1, queue[i].Element)
             if j >= 0:
                 queue[j] = queue[i] + queue[j]   // Ice+Fire->Water, Steam+Cold->Water
                 queue.RemoveAt(i)
-        // Проход 3: слияние (справа налево)
+        // Pass 3: fusion (right to left)
         for i = queue.Count - 1 downto 0:
             j = FindCombines(queue, i - 1, queue[i].Element)
             if j >= 0:
                 queue[j] = queue[i] + queue[j]   // Water+Fire->Steam, Water+Cold->Ice
                 queue.RemoveAt(i)
-    else: // очередь полна (5): новый элемент всё ещё может вступить в реакцию
+    else: // queue is full (5): incoming element can still react
         if (j = FindOpposites(queue, 4, newSpell.Element)) >= 0:
-            queue.RemoveAt(j)                    // размер становится 4
+            queue.RemoveAt(j)                    // count becomes 4
         else if (j = FindRevertables(queue, 4, newSpell.Element)) >= 0:
-            queue[j] = newSpell + queue[j]       // замена на месте, размер 5
+            queue[j] = newSpell + queue[j]       // in-place replacement, count remains 5
         else if (j = FindCombines(queue, 4, newSpell.Element)) >= 0:
-            queue[j] = newSpell + queue[j]       // замена на месте, размер 5
-        // иначе новый элемент игнорируется
+            queue[j] = newSpell + queue[j]       // in-place replacement, count remains 5
+        // otherwise the new element is ignored
 ```
 
-Следствия: шестой элемент не отбрасывается сразу — реакции проверяются против всех пяти слотов. Например, `Q,Q,Q,Q,Q + F → Q,Q,Q,Q,QF`. При распаде в `Water`, если в очереди уже есть `Lightning`, оба временно сосуществуют: проход аннигиляции закончился; реакция возможна при следующем добавлении или касте через `SpellManager.Combine`.
+Implications: a 6th element is not dropped immediately — reactions are checked against all 5 slots. For example, `Q,Q,Q,Q,Q + F → Q,Q,Q,Q,QF`. When reverting to `Water` while `Lightning` is already queued, both temporarily coexist because the annihilation pass has already completed; they can react on the next addition or on cast via `SpellManager.Combine`.
 
-За каждый слот `Avatar.Update:1329` применяет множитель скорости:
+For each occupied slot, `Avatar.Update:1329` applies a movement speed multiplier:
 
-`SpeedMultiplier *= 1 - (SpellQueue.Count / 5) * 0.6` — `12%` замедления на слот, максимум `-60%`.
+`SpeedMultiplier *= 1 - (SpellQueue.Count / 5) * 0.6` — `12%` slowdown per slot, up to `-60%`.
 
-## Управление, цикл и обратная связь
+## Controls, Lifecycle, and Feedback
 
-Состояния/контроллеры: `IdleState`, `MoveState`, `ChargeState`, `CastState`, `KeyboardMouseController`. Это модель удержания и отпускания, а не «клик и забыл».
+States/controllers: `IdleState`, `MoveState`, `ChargeState`, `CastState`, `KeyboardMouseController`. This is a hold-and-release model rather than fire-and-forget.
 
-| Действие | Ввод и механика в оригинале | Обратная связь |
+| Action | Original Input & Mechanics | Feedback |
 |---|---|---|
-| Набор элемента | Каждое нажатие `Q W E R A S D F` добавляет элемент/выполняет реакцию в очереди до 5 слотов | Уникальный музыкальный/стихийный звук `SOUNDS_UI_ELEMENT`; при совпадении рецепта над курсором/магом подсказка Магика и кнопки `Space` |
-| Заряд (`Earth`, `Ice`, пустой `Push`) | Удерживать ПКМ: `Power: 0 → 1`, звуки `precharge` → `charge_loop`, скорость поворота `0.125x`; отпускание стреляет | Earth: дольше держать — дальше, быстрее и мощнее; `Force = 25 + 85*Power`. Ice: `3 * m_Ice` шипов, разброс от `±45°` без заряда до `0°` при полной зарядке |
-| Поддерживаемый `Beam` (`Arcane`/`Life` ± примеси) | Держать ПКМ; отпускание мгновенно обрывает луч (`CastUpdate:217`) | Персонаж стоит, поворот за курсором `oTurnSpeed = 0.0325`; многослойный спиральный луч, тик `0.25s`, блокируется первым врагом/щитом/стеной; длительность `1 + 2*(Arcane+Life)` с |
-| Поддерживаемый `Spray` (`Water`, `Fire`, `Cold`, `Steam`, `Steam+Lightning`) | Держать ПКМ; отпускание прекращает спрей | Непрерывный конус до `4s`, быстро растущая дальность (`mRangeMultiplier`), поворот `0.6`; вода отталкивает и накладывает `Wet`, огонь — `Burning`, холод — `Cold`/замораживает мокрых (`Frozen`) |
-| `Lightning` (`A` без `Steam`) | ПКМ: 8 разрядов за `1.0s` (`0.125s` между ними); `Shift+ПКМ`: 32 разряда по кругу за `1.0s` | `LightningBolt`: дуга ищет цель в `4..8m`, рекурсивно цепляется к следующим врагам; замороженные не проводят цепь, мокрые получают `x2` урона |
-| `Shield` (`E` ± примеси) | `E+ПКМ`: барьер спереди; `E+Shift+ПКМ`: купол вокруг (защищает от дождя); `E+СКМ`: личный щит/броня/иммунитет; `E+Arcane/Life`: мины; `E+Earth/Ice`: стены; `E+Fire/Cold/Lightning/Steam`: штормы. `Space` рядом со щитом или личным щитом — Boost | Щиты, мины, стены и штормы — объекты мира с HP, коллизией, визуальными и звуковыми эффектами разрушения; Boost чинит/усиливает щит |
-| Оружие | Двухшаговый ввод `Shift+ЛКМ` (`Avatar.cs:2100`): с элементами в очереди первый шаг зачаровывает меч и очищает очередь; следующий удар выпускает заклинание | Меч светится/искрит стихией; взмах выпускает волну |
+| Queue element | Each press of `Q W E R A S D F` appends an element or triggers a reaction in the queue (up to 5 slots) | Distinct musical/elemental cue `SOUNDS_UI_ELEMENT`; when a Magick recipe matches, displays the Magick name and `Space` prompt above the cursor/wizard |
+| Charge (`Earth`, `Ice`, empty `Push`) | Hold RMB: `Power: 0 → 1`, sounds `precharge` → `charge_loop`, turn speed `0.125x`; release fires | Earth: longer hold increases range, velocity, and damage; `Force = 25 + 85*Power`. Ice: `3 * m_Ice` shards, spread narrows from `±45°` uncharged to `0°` at full charge |
+| Channeled `Beam` (`Arcane`/`Life` ± additives) | Hold RMB; releasing immediately terminates the beam (`CastUpdate:217`) | Character stands still and turns toward the cursor at `oTurnSpeed = 0.0325`; multi-layered spiral beam, `0.25s` tick, blocked by first enemy/shield/wall; duration `1 + 2*(Arcane+Life)` s |
+| Channeled `Spray` (`Water`, `Fire`, `Cold`, `Steam`, `Steam+Lightning`) | Hold RMB; releasing stops the spray | Continuous cone up to `4s`, rapidly growing range (`mRangeMultiplier`), turn speed `0.6`; Water pushes and applies `Wet`, Fire applies `Burning`, Cold applies `Cold`/freezes wet targets (`Frozen`) |
+| `Lightning` (`A` without `Steam`) | RMB: 8 bolts over `1.0s` (`0.125s` apart); `Shift+RMB`: 32 radial bolts over `1.0s` | `LightningBolt`: arc acquires a target within `4..8m` and chains recursively; frozen targets do not conduct chains, wet targets take `x2` damage |
+| `Shield` (`E` ± additives) | `E+RMB`: forward barrier; `E+Shift+RMB`: surrounding dome (blocks rain); `E+MMB`: personal shield/armor/ward; `E+Arcane/Life`: mines; `E+Earth/Ice`: walls; `E+Fire/Cold/Lightning/Steam`: storms. `Space` near a shield or with personal shield active triggers Boost | Shields, mines, walls, and storms are world objects with HP, collision, and destruction visuals/SFX; Boost repairs/reinforces shields |
+| Weapon | Two-step `Shift+LMB` (`Avatar.cs:2100`): with elements queued, the first input imbues the weapon and clears the queue; the next swing unleashes the spell | Blade glows/sparks with the element; swinging releases the wave |
 
-## Расхождения Magickapedia и `Magicka.exe` (элементы/очередь)
+## Discrepancies Between Magickapedia and `Magicka.exe` (Elements/Queue)
 
-1. `Wet + Lightning`: вопреки вики, `Avatar.HandleCombo:1785–1796` очищает только `player.InputQueue`, не `mSpellQueue`; урон `250 * 0.5 * 2 = 250`.
-2. Полная очередь: согласно `SpellManager.TryAddToQueue:660–705`, шестой элемент сначала проверяется на `Opposites`, `Revertables`, `Combinables`.
-3. `Steam + Lightning` без `Beam`/`Projectile`/`Shield`: `Spell.GetSpellType:161` исключает Steam из `Lightning`; это `Spray`, не молния.
+1. `Wet + Lightning`: contrary to the wiki, `Avatar.HandleCombo:1785–1796` clears only `player.InputQueue`, not `mSpellQueue`; damage is `250 * 0.5 * 2 = 250`.
+2. Full queue: per `SpellManager.TryAddToQueue:660–705`, a 6th element is first checked against `Opposites`, `Revertables`, and `Combinables`.
+3. `Steam + Lightning` without `Beam`/`Projectile`/`Shield`: `Spell.GetSpellType:161` excludes Steam from `Lightning`; it resolves as `Spray`, not lightning.

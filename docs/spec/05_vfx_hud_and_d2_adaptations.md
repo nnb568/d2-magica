@@ -1,52 +1,52 @@
-# VFX, HUD и адаптация под Diablo II 1.13c
+# VFX, HUD, and Diablo II 1.13c Adaptation
 
-## 1. Ограничения 2D-движка и масштабы
+## 1. 2D Engine Constraints and Scale
 
-Diablo II работает в изометрической 2D-плоскости с частотой 25 тиков/с (`dt = 0,04 с`): нет 3D-физики Magicka, вертикальной баллистики, Z-коллизий и динамического 3D-света.
+Diablo II runs on an isometric 2D plane at 25 ticks/s (`dt = 0.04 s`): there is no Magicka 3D physics, vertical ballistics, Z-collision, or dynamic 3D lighting.
 
-| Magicka | Адаптация D2 |
+| Magicka | D2 Adaptation |
 | --- | --- |
-| Spray / Railgun: тик 0,25 с | 6 кадров (0,24 с) |
-| Lightning Force: 8 дуг за 0,125 с | 3 кадра |
-| Lightning Area: 32 дуги за 0,031 с | 1 кадр, около 25–32 дуг |
-| 1 м пространства | примерно 1,5–2 sub-tiles; радиус экрана ~25 sub-tiles соответствует ~15 м Railgun |
-| 3D-пространство | координаты и столкновения мира D2, без высоты |
+| Spray / Railgun: 0.25 s tick | 6 frames (0.24 s) |
+| Lightning Force: 8 arcs at 0.125 s | 3 frames |
+| Lightning Area: 32 arcs at 0.031 s | 1 frame, ~25–32 arcs |
+| 1 m world distance | ~1.5–2 sub-tiles; screen radius ~25 sub-tiles maps to ~15 m Railgun |
+| 3D space | D2 world coordinates and collision, no elevation |
 
-### Замена 3D-механик
+### Replacing 3D Mechanics
 
-- Earth-валун — линейный missile; скорость зависит от заряда, дальность ограничена зарядом. Столкновение со стеной/юнитом вызывает взрыв с передачей примесей.
-- Ледяные шипы — веер из `3 × m_Ice` 2D-снарядов с разбросом до `±45° × (1 − Charge)`; пробитие задаётся правилами попадания.
-- Self-падение валуна/льда заменяется взрывом у кастера, сразу либо после задержки 8–12 кадров с тенью.
-- Push / Water / Knockback смещают цель по проходимым D2-тайлам; тяжёлая Stone/Ice Armor даёт иммунитет к отбрасыванию.
-- Sphere — кольцо сегментов с общими HP, блокирующее вражеские missiles/путь; Disc и Wall — дуга/отрезок перед кастером. Elemental Storm — проходимая наземная зона с периодическим уроном.
+- Earth boulder — linear missile; speed scales with charge, range is bounded by charge. Impacting a wall or unit detonates with additive splash.
+- Ice shards — fan of `3 × m_Ice` 2D projectiles spreading up to `±45° × (1 − Charge)`; piercing is controlled by hit rules.
+- Self boulder/ice drop is replaced by an explosion at the caster, either immediately or after an 8–12 frame shadow delay.
+- Push / Water / Knockback displace the target across walkable D2 tiles; heavy Stone/Ice Armor grants knockback immunity.
+- Sphere — ring of segments with shared HP blocking enemy missiles/movement; Disc and Wall — arc/segment in front of the caster. Elemental Storm — walkable ground zone dealing periodic damage.
 
-## 2. Статусы, очередь и HUD
+## 2. Statuses, Queue, and HUD
 
-Очередь из пяти элементов и статусы хранятся в состоянии мода по `dwUnitId`, отдельно от маны D2. Статусы тикают по игровым кадрам и синхронизируются с подходящими D2-состояниями и скоростью. Резисты D2 сопоставляются стихиям (например, Arcane → Magic, Earth → Physical, Ice → Physical + Cold).
+The 5-element queue and status effects are stored in mod state keyed by `dwUnitId`, separate from D2 mana. Statuses tick on game frames and sync with matching D2 states and movement speed. D2 resistances map to elements (e.g., Arcane → Magic, Earth → Physical, Ice → Physical + Cold).
 
-В оригинале Magicka каждый статус читается по четырём каналам: внешний вид модели, частицы, звук и значок HUD. Для D2 это означает native gfx state/оверлей, VFX, SFX и HUD-индикатор; отсутствие любого канала ухудшает читаемость.
+In original Magicka, every status reads through four channels: model appearance, particles, audio, and HUD icon. In D2 this means a native GFX state/overlay, VFX, SFX, and a HUD indicator; missing any channel degrades readability.
 
-Текущая HUD-реализация показывает строку статусов (`WET`, `BURN`, `COLD`, `FROZEN`, `GREASE`, `POISON`, `HASTE`, `INVIS`, `WARD`, `RAIN`), HP-полоску щита/брони, заряд, подсказку `[SPACE] <Magick>` и состояние зачарованного оружия. Очередь рисуется значками из `elements.dc6`. Нативные D2 gfx states включают FREEZE, COLD, BLAZE, POISON, ENERGYSHIELD, BONEARMOR, SHIVERARMOR, CYCLONEARMOR, FADE, ENCHANT и STUNNED; влажность отображается HUD/VFX, а не отдельным native state.
+The current HUD displays the status bar (`WET`, `BURN`, `COLD`, `FROZEN`, `GREASE`, `POISON`, `HASTE`, `INVIS`, `WARD`, `RAIN`), shield/armor HP bar, charge bar, `[SPACE] <Magick>` prompt, and imbued weapon state. The queue renders icons from `elements.dc6`. Native D2 GFX states include FREEZE, COLD, BLAZE, POISON, ENERGYSHIELD, BONEARMOR, SHIVERARMOR, CYCLONEARMOR, FADE, ENCHANT, and STUNNED; Wet is shown via HUD/VFX rather than a dedicated native state.
 
-Rain должна иметь экранные осадки и звук; магический дождь длится 17,5 с и каждые 0,25 с накладывает Wet/тушит огонь на незащищённых целях. HUD hook также читает погодный дождь D2. SFX воспроизводится на клиенте через `D2CLIENT_PlaySound_I` по очереди `SoundEvent` из CastBridge.
+Rain requires on-screen precipitation and audio; magical rain lasts 17.5 s and applies Wet / extinguishes fire every 0.25 s on unprotected targets. The HUD hook also reads D2 ambient weather rain. SFX play on the client via `D2CLIENT_PlaySound_I` from the `SoundEvent` queue in CastBridge.
 
-Для missile, создаваемого сервером, в `Missiles.txt` необходим `ClientSend=1`. `CelFile`, `NumDirections` и `AnimLen` должны соответствовать реальной DC6-анимации (число направлений и кадров); иначе клиент не сможет корректно показать снаряд.
+Every server-spawned missile must set `ClientSend=1` in `Missiles.txt`. `CelFile`, `NumDirections`, and `AnimLen` must match the actual DC6 animation (direction and frame counts); otherwise the client will fail to render the projectile properly.
 
-## 3. Текущий VFX-пайплайн
+## 3. Current VFX Pipeline
 
-- `tools/build_magicka_vfx.py` вместе с `tools/vfx_dc6_lib.py` извлекает/обрабатывает текстуры Magicka, собирает DC6 и генерирует таблицу кадров `src/shared/vfx_sprites.hpp` для трёх листов: `vfx_beams.dc6`, `vfx_particles.dc6`, `vfx_world.dc6` в `data\global\ui\magicka\`.
-- `elements.dc6` — отдельный HUD-лист значков очереди, загружаемый `hud_hook.cpp`; это не один из трёх VFX-листов.
-- `src/client/vfx_sprites_atlas.hpp/.cpp` лениво загружает три листа через `D2CLIENT_LoadUiImage_I`, выбирает кадры и рисует DC6 через D2GFX.
-- `src/shared/cast_bridge.hpp` переносит визуальные данные между сервером и клиентом: `ActiveBeamVisual`, `LightningArcVisual`, `WorldObjectVisual`, `CastEffectVisual`, `SoundEvent`, состояние игрока для HUD и `ClientInputSnapshot`. Реальная структура состояния игрока называется `PlayerHudSnapshot`.
-- `CastEffectVisual` поддерживает 15 типов: SprayPuff, EarthBoulder, MagmaBoulder, IceBoulder, IceShard, ElementBolt, AreaNova, ImpactBurst, FirePillar, MeteorFall, BlizzardShard, TornadoFunnel, TeleportFlash, LightningImpact, WeaponWave.
-- `vfx_renderer.cpp` отображает лучи, дуги молнии, объекты мира, эффекты каста, Rain и статусы DC6-спрайтами. Если лист лучей недоступен, остаётся процедурный рендер (линии/геометрия); другие процедурные примитивы также служат запасным вариантом для части визуалов.
-- `unload_sprites()` освобождает загруженные CellFile при выходе из игры и при снятии HUD hook; HUD отдельно освобождает `elements.dc6`.
+- `tools/build_magicka_vfx.py` together with `tools/vfx_dc6_lib.py` extracts/processes Magicka textures, builds DC6 sheets, and generates the frame table `src/shared/vfx_sprites.hpp` for three atlases: `vfx_beams.dc6`, `vfx_particles.dc6`, and `vfx_world.dc6` in `data\global\ui\magicka\`.
+- `elements.dc6` is a separate HUD queue icon sheet loaded by `hud_hook.cpp`; it is not one of the three VFX atlases.
+- `src/client/vfx_sprites_atlas.hpp/.cpp` lazily loads the three sheets via `D2CLIENT_LoadUiImage_I`, selects frames, and draws DC6 sprites via D2GFX.
+- `src/shared/cast_bridge.hpp` carries visual data between server and client: `ActiveBeamVisual`, `LightningArcVisual`, `WorldObjectVisual`, `CastEffectVisual`, `SoundEvent`, player HUD state, and `ClientInputSnapshot`. The actual player state struct is `PlayerHudSnapshot`.
+- `CastEffectVisual` supports 15 kinds: SprayPuff, EarthBoulder, MagmaBoulder, IceBoulder, IceShard, ElementBolt, AreaNova, ImpactBurst, FirePillar, MeteorFall, BlizzardShard, TornadoFunnel, TeleportFlash, LightningImpact, WeaponWave.
+- `vfx_renderer.cpp` draws beams, lightning arcs, world objects, cast effects, Rain, and statuses with DC6 sprites. If the beam sheet is unavailable, procedural rendering (lines/geometry) remains as a fallback; other procedural primitives also serve as fallbacks for parts of the visuals.
+- `unload_sprites()` frees loaded CellFiles on game exit and HUD hook teardown; the HUD separately frees `elements.dc6`.
 
-## 4. Railgun: пересечение лучей в 2D
+## 4. Railgun: 2D Beam Crossing
 
-Вместо минимального расстояния между 3D-лучами следует проверять пары 2D-отрезков до первого препятствия, щита или юнита. Проектная длина луча — до 15 м, допуск ширины — 0,75 м. При пересечении в точке X:
+Instead of 3D minimum beam distance, check pairs of 2D line segments up to the first obstacle, shield, or unit. Target beam length is up to 15 m with a 0.75 m width tolerance. On intersection at point X:
 
-1. Если элементы противоположны, один луч Arcane или направления почти противоположны (`dot < −0,92`), через 6 кадров создать взрыв в X с уроном от суммы лучей × ArcaneMultiplier и оборвать оба луча.
-2. Иначе обрезать лучи в X и создать дочерний луч по `normalize(dirA + dirB)` с объединённым уроном; глубина цепочки не более 6.
+1. If elements are opposite, one beam is Arcane, or directions are nearly opposing (`dot < −0.92`), detonate at X after 6 frames dealing combined beam damage × ArcaneMultiplier and terminate both beams.
+2. Otherwise clip both beams at X and spawn a child beam along `normalize(dirA + dirB)` with combined damage; maximum chain depth is 6.
 
-Это описание целевого поведения: **2D Beam Crossing пока не реализован**.
+This describes target behavior: **2D Beam Crossing is not yet implemented**.

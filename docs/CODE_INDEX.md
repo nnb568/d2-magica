@@ -31,7 +31,7 @@ Use this file for targeted section lookups instead of reading entire large sourc
 - **L763 / L853** — `client_on_frame` / `client_on_exit_game` (`C2S_ProfileHello`, `C2S_ClientInput` throttling, flushes `CastCommand`, tracks `pendingUpgradeRequests`, clears `cast_bridge`)
 - **L873 / L881** — `server_send_packet` (`D2Net #10002`) / `server_drain_player_inbox`
 
-## `src/server/spell_executor.cpp` (6782 lines)
+## `src/server/spell_executor.cpp` (6786 lines)
 
 - **L25** — `namespace magicka::server`
 - **L26** — `namespace (anonymous)` (`PlayerSession`, `ActWeatherState`, `ActiveCasterScope`, `g_players`)
@@ -51,7 +51,7 @@ Use this file for targeted section lookups instead of reading entire large sourc
 - **L6119** — `publish_client_state(...)` (targeted S2C broadcast: `UpgradeState`, discrete `HudState`, Act/distance-filtered `WorldSnapshot`, `BeamsSnapshot`, delta `ArcEvents`/`CastEffectEvents`, `UnitStatuses`, `Sounds`)
 - **L6511** — `on_tick(...)` / **L6738** — `on_reset()` (per-command liveness/pos refresh, disconnect speed/hit-group cleanup, safe UAF-free reset)
 
-## `src/client/vfx_renderer.cpp` (4804 lines)
+## `src/client/vfx_renderer.cpp` (5003 lines)
 
 - **L16** — `namespace magicka::client::vfx`
 - **L73** — `bool clip_line_to_viewport(...)` / **L121** — `void draw_line(...)` (Liang-Barsky viewport segment clipping without angle distortion off-screen)
@@ -66,17 +66,18 @@ Use this file for targeted section lookups instead of reading entire large sourc
 - **L1979** — `void draw_world_shield_disc(...)` (curved golden barrier wall with ribs and no circular artifacts)
 - **L2083** — `void draw_burning_grease_fire(...)` (multi-hearth burning `Grease` renderer using original D2 burning-house fire sprites `FX`/`FY`/`FZ` from `vfx_ground_fire.dc6`: radial ignition frames 0..9, asynchronous loop 10..35 at 25 FPS, smooth fade-out, and Y-sorting)
 - **L2235** — `void draw_world_object(...)` (incl. burning `GreasePuddle`, jagged `StoneWall`/`IceWall` spikes with elemental overlays, stone mine discs, and dedicated `LightningStorm` renderer)
-- **L2699** — `void draw_cast_effects(...)` (volumetric sprays, `IceShard` with velocity trail without `ColdMist`, 4-tier boulders, `AreaNova`)
-- **L3349** — `void draw_unit_status_effects(...)` (unified clean renderer for `Wet`/`Burning`/`Cold`/`Frozen` — translucent 3D crystal `vfx_frozen.dc6` from `ice.xnb` with fallback — /`Greased`/`Poisoned`/`Healing`/`drySteam` for enemies and players on safe palette indices `<= 0xDF`)
-- **L3612 / L3703** — `find_client_player_unit(...)` (`D2CLIENT_FindClientSideUnit`) / `read_unit_player_pose(...)` / `read_player_render_pose(...)` (sub-pixel foot coordinates via `D2Common #10651/#11142 + 8px`, `bDirection -> dir16`, `dwMode`, and `dwGfxFrame >> 8`)
-- **L3741** — `read_client_monster_pose(...)` (sub-pixel foot coordinates and `MonsterVisualMetrics` of live client monsters via `FindClientSideUnit(id, 1)` and `dwTxtFileNo`)
-- **L3792** — `void draw_player_status_vfx(...)` (wards, pose-synced 3D armor `StoneArmor`/`IceArmor`/`IcedEarthArmor` from `vfx_armor_*.dc6`, personal shield, self-cast/zap + `draw_unit_status_effects(..., is_player=true)`)
-- **L4020** — `void draw_haste_trail(...)` (3-tier additive white trail `vfx_haste.dc6` at `0.90` scale aligned to `pose.feetY` with 12 px overlap guard and `>0.72` Tier 0 window, plus compact `84×84` cast flash `draw_haste_flash` centered on torso `feet_y - 32`)
-- **L4177 / L4299** — `draw_enemy_stone_bastion(...)` / `draw_enemy_defense_vfx(...)` (size-adaptive perimeter stone bastion `vfx_enemy_stone.dc6` via `MonsterVisualMetrics`: `RimFull`/`RimChipped` plinth + 2–4 angled granite plates breaking down by `shieldHpRatio`, ward rings, `PersonalShield`, and adaptive overhead durability bar)
-- **L4378** — `void draw_world_vfx(...)` (sub-pixel anchoring for local player, remote allies `unitType == 0`, and monsters `unitType != 0`, drawing `snapshot_unit_statuses()` and `draw_enemy_defense_vfx`)
-- **L4524** — `void draw_magicka_hud(...)` (3-state badge `OVER OFF [V]` / `OVER +XX%` / `OVER OOM [V]`, 4px cyan cast cooldown bar, 144px shield bar with `[M XX%]`, `[CD X.Xs]` Magick cooldown)
+- **L2711** — `void draw_cast_effects(...)` (volumetric sprays, `IceShard` with velocity trail without `ColdMist`, 4-tier boulders, `AreaNova`, authentic `PushArea` shockwave+dust ring and `PushForce` wind cone+dust plume)
+- **L3533** — `void draw_unit_status_effects(...)` (unified clean renderer for `Wet`/`Burning`/`Cold`/`Frozen` — translucent 3D crystal `vfx_frozen.dc6` from `ice.xnb` with fallback — /`Greased`/`Poisoned`/`Healing`/`drySteam` for enemies and players on safe palette indices `<= 0xDF`)
+- **L3783 / L3874** — `find_client_player_unit(...)` (`D2CLIENT_FindClientSideUnit`) / `read_unit_player_pose(...)` / `read_player_render_pose(...)` (sub-pixel foot coordinates via `D2Common #10651/#11142 + 8px`, `bDirection -> dir16`, `dwMode`, and `dwGfxFrame >> 8`)
+- **L3923** — `read_client_monster_pose(...)` (sub-pixel foot coordinates and `MonsterVisualMetrics` of live client monsters via `FindClientSideUnit(id, 1)` and `dwTxtFileNo`)
+- **L3974** — `void draw_player_status_vfx(...)` (wards, pose-synced 3D armor `StoneArmor`/`IceArmor`/`IcedEarthArmor` from `vfx_armor_*.dc6`, personal shield, self-cast/zap + `draw_unit_status_effects(..., is_player=true)`)
+- **L4214** — `void draw_haste_trail(...)` (3-tier additive white trail `vfx_haste.dc6` at `0.90` scale aligned to `pose.feetY` with 12 px overlap guard and `>0.72` Tier 0 window, plus compact `84×84` cast flash `draw_haste_flash` centered on torso `feet_y - 32`)
+- **L4327** — `void draw_charge_swirl(...)` (inward-gathering soft dust/air wisps for held Push `p >= 0.14` with no blue wireframe polygons, elemental charge arcs for Earth/Ice)
+- **L4399 / L4521** — `draw_enemy_stone_bastion(...)` / `draw_enemy_defense_vfx(...)` (size-adaptive perimeter stone bastion `vfx_enemy_stone.dc6` via `MonsterVisualMetrics`: `RimFull`/`RimChipped` plinth + 2–4 angled granite plates breaking down by `shieldHpRatio`, ward rings, `PersonalShield`, and adaptive overhead durability bar)
+- **L4600** — `void draw_world_vfx(...)` (sub-pixel anchoring for local player, remote allies `unitType == 0`, and monsters `unitType != 0`, drawing `snapshot_unit_statuses()` and `draw_enemy_defense_vfx`)
+- **L4746** — `void draw_magicka_hud(...)` (3-state badge `OVER OFF [V]` / `OVER +XX%` / `OVER OOM [V]`, 4px cyan cast cooldown bar, 144px shield bar with `[M XX%]`, `[CD X.Xs]` Magick cooldown)
 
-## `src/client/input_hook.cpp` (1354 lines)
+## `src/client/input_hook.cpp` (1393 lines)
 
 - **L21** — `namespace magicka::client`
 - **L22** — `namespace (anonymous)`
@@ -93,27 +94,26 @@ Use this file for targeted section lookups instead of reading entire large sourc
 - **L245** — `bool in_game()` / **L255** — `bool player_is_dead()`
 - **L272** — `bool ui_var_open(std::uint32_t ui_var)`
 - **L282** — `bool keyboard_blocked()`
-- **L286** — `bool mouse_cast_blocked()`
-- **L296** — `bool resolve_cursor_world_coords(std::int32_t& out_x, std::int32_t& out_y)`
-- **L339** — *Section:* Shared client input mirror
-- **L341** — `float clamp01(float value)`
-- **L368** — `void publish_client_input()`
-- **L390** — `bool sync_live_target(bool force)`
-- **L409** — `bool push_cast_command(magicka::shared::CommandKind kind, const SpellBlueprint& spell, const std::optional<...`
-- **L433** — `void cancel_active_cast(bool send_stop_channel)`
-- **L456** — *Section:* Input handling
-- **L458** — `bool element_for_key(WPARAM vk, Elements& element)`
-- **L472** — `void log_spell(const char* source, const SpellBlueprint& spell, CastType cast_type)`
-- **L484** — `bool is_shift_down(WPARAM wparam)`
-- **L518** — `LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)` (Overcharge toggle on `V` without clearing `g_queue`/cast, optimistic client cast/boost/Magick CD gate without blocking `Q..F` and preserving `g_queue`)
-- **L975** — `bool subclass(HWND hwnd)`
-- **L1010** — `DWORD WINAPI poll_thread(LPVOID)`
-- **L1025** — `ElementQueue& element_queue()`
-- **L1029** — `float current_charge_progress()`
-- **L1041** — `void update_live_input_from_hud()`
-- **L1191** — `ElementQueue element_queue_snapshot()`
-- **L1264** — `void install_input_hook()`
-- **L1287** — `void uninstall_input_hook(bool process_terminating)`
+- **L286** — `bool mouse_cast_blocked()` / **L326** — `bool mouse_over_d2_bottom_hud()`
+- **L350** — `bool resolve_cursor_world_coords(std::int32_t& out_x, std::int32_t& out_y)`
+- **L393** — *Section:* Shared client input mirror
+- **L395** — `float clamp01(float value)`
+- **L422** — `void publish_client_input()`
+- **L444** — `bool sync_live_target(bool force)`
+- **L463** — `bool push_cast_command(magicka::shared::CommandKind kind, const SpellBlueprint& spell, const std::optional<...`
+- **L487** — `void cancel_active_cast(bool send_stop_channel)`
+- **L511** — *Section:* Input handling
+- **L513** — `bool element_for_key(WPARAM vk, Elements& element)`
+- **L527** — `void log_spell(const char* source, const SpellBlueprint& spell, CastType cast_type)`
+- **L539** — `bool is_shift_down(WPARAM wparam)`
+- **L576 / L1149** — `LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)` (world RMB empty queue → Force Push, `Shift+RMB` → Area Push, bottom 48px D2 HUD/belt pass-through, paired `WM_RBUTTONUP` swallow, Overcharge toggle on `V`, optimistic client cast/boost/Magick CD gate)
+- **L1206** — `bool subclass(HWND hwnd)`
+- **L1211** — `DWORD WINAPI poll_thread(LPVOID)`
+- **L1226** — `ElementQueue& element_queue()` / **L1230** — `ElementQueue element_queue_snapshot()`
+- **L1235** — `float current_charge_progress()`
+- **L1248** — `void update_live_input_from_hud()`
+- **L1303** — `void install_input_hook()`
+- **L1326** — `void uninstall_input_hook(bool process_terminating)`
 
 ## `src/client/hud_hook.cpp` (1436 lines)
 

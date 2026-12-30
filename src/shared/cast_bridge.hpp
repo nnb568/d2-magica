@@ -153,7 +153,9 @@ enum class CastEffectKind : std::uint8_t {
     TornadoFunnel,
     TeleportFlash,
     LightningImpact,
-    WeaponWave
+    WeaponWave,
+    PushArea,
+    PushForce
 };
 
 struct CastEffectVisual {

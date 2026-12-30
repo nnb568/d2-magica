@@ -3355,6 +3355,177 @@ void draw_cast_effects(const d2::v113c::Modules& modules, unsigned screen_w,
                 }
             }
             break;
+        case shared::CastEffectKind::PushArea: {
+            const float age_sec =
+                static_cast<float>(now_ms - effect.startTickMs) * 0.001f;
+            const float charge = clamp_ratio(effect.charge);
+            const float world_r = std::clamp(effect.scale, 4.0f, 14.0f);
+            const IsoBasis basis =
+                build_iso_basis(modules, effect.startX, effect.startY, off_x,
+                                off_y);
+            // Layer 1: Expanding soft silver-white shockwave ring (Push_Area.xml
+            // Emitter 1: Particle 70, Additive, LifeTime ~0.36s, Size 2 -> 7).
+            if (age_sec < 0.36f && atlas::is_loaded(atlas::Sheet::World)) {
+                const float rt = clamp_ratio(age_sec / 0.36f);
+                const float ease = 1.0f - (1.0f - rt) * (1.0f - rt);
+                const int rf = frame_for_progress(
+                    vfx_sprites::kPushRingBase, vfx_sprites::kPushRingCount,
+                    ease);
+                stamp_sprite(modules, screen_w, screen_h, atlas::Sheet::World,
+                             rf, static_cast<int>(std::lround(basis.cx)),
+                             static_cast<int>(std::lround(basis.cy)) - 6);
+            }
+            // Layer 2: Billowing earthy-tan dust cloud ring (Push_Area.xml
+            // Emitters 2/4/5/6: Particle 69, radial burst with strong air drag
+            // and gentle upward drift).
+            if (atlas::is_loaded(atlas::Sheet::Particles)) {
+                const int puff_count =
+                    18 + static_cast<int>(std::lround(charge * 6.0f));
+                const float radius_mult = 0.85f + 0.25f * charge;
+                for (int p = 0; p < puff_count; ++p) {
+                    const std::uint32_t ps =
+                        phase + static_cast<std::uint32_t>(p) * 37u;
+                    const float h1 = jitter01(ps);
+                    const float h2 = jitter01(ps + 73u);
+                    const float h3 = jitter01(ps + 151u);
+                    const float ang =
+                        kPi * 2.0f *
+                            (static_cast<float>(p) /
+                             static_cast<float>(puff_count)) +
+                        (h1 - 0.5f) * 0.26f;
+                    const float delay = 0.015f + 0.025f * h3;
+                    const float life = 0.78f + 0.26f * h2;
+                    if (age_sec < delay || age_sec > delay + life) {
+                        continue;
+                    }
+                    const float u = clamp_ratio((age_sec - delay) / life);
+                    const float drag_r = 1.0f - std::exp(-4.6f * u);
+                    const float r_tiles = world_r * radius_mult *
+                                          (0.76f + 0.30f * h3) *
+                                          (0.24f + 0.76f * drag_r);
+                    float px = 0.0f;
+                    float py = 0.0f;
+                    project_iso(basis, std::cos(ang) * r_tiles,
+                                std::sin(ang) * r_tiles, px, py);
+                    const float lift = 14.0f * std::pow(u, 0.75f);
+                    const int var =
+                        static_cast<int>((ps + static_cast<std::uint32_t>(p)) & 3u);
+                    int fidx = vfx_sprites::kPushDustFadeBase + var;
+                    if (u < 0.20f) {
+                        fidx = vfx_sprites::kPushDustSmallBase + var;
+                    } else if (u < 0.48f) {
+                        fidx = vfx_sprites::kPushDustMedBase + var;
+                    } else if (u < 0.74f) {
+                        fidx = vfx_sprites::kPushDustLargeBase + var;
+                    }
+                    stamp_sprite(
+                        modules, screen_w, screen_h, atlas::Sheet::Particles,
+                        fidx, static_cast<int>(std::lround(px)),
+                        static_cast<int>(std::lround(py - 8.0f - lift)));
+                }
+            }
+            break;
+        }
+        case shared::CastEffectKind::PushForce: {
+            const float age_sec =
+                static_cast<float>(now_ms - effect.startTickMs) * 0.001f;
+            const float charge = clamp_ratio(effect.charge);
+            const float world_r = std::clamp(effect.scale, 5.0f, 14.0f);
+            const IsoBasis basis =
+                build_iso_basis(modules, effect.startX, effect.startY, off_x,
+                                off_y);
+            const float wdx = static_cast<float>(effect.endX - effect.startX);
+            const float wdy = static_cast<float>(effect.endY - effect.startY);
+            const float aim_world =
+                (wdx * wdx + wdy * wdy > 0.01f) ? std::atan2(wdy, wdx) : 0.0f;
+            const float sdx = static_cast<float>(x2 - x1);
+            const float sdy = static_cast<float>(y2 - y1);
+
+            if (atlas::is_loaded(atlas::Sheet::Particles)) {
+                // Layer 1: Brief directional wind cone at cast point
+                // (Push_Force.xml Emitter 1: Particle 5, LifeTime ~0.16s).
+                if (age_sec < 0.16f) {
+                    const int dir16 = vfx_sprites::direction_index(sdx, sdy);
+                    float cx_w = 0.0f;
+                    float cy_w = 0.0f;
+                    project_iso(basis, std::cos(aim_world) * 1.8f,
+                                std::sin(aim_world) * 1.8f, cx_w, cy_w);
+                    stamp_sprite(modules, screen_w, screen_h,
+                                 atlas::Sheet::Particles,
+                                 vfx_sprites::kPushWindConeBase + dir16,
+                                 static_cast<int>(std::lround(cx_w)),
+                                 static_cast<int>(std::lround(cy_w - 20.0f)));
+                }
+                // Layer 2: Fast leading cool-grey air gust (Push_Force.xml
+                // Emitter 3: Particle 69, Hue 160, tight cone, LifeTime ~0.24s).
+                if (age_sec < 0.24f) {
+                    const float gt = clamp_ratio(age_sec / 0.24f);
+                    const float ease = 1.0f - (1.0f - gt) * (1.0f - gt);
+                    for (int g = 0; g < 2; ++g) {
+                        const float ga =
+                            aim_world + (g == 0 ? -0.10f : 0.10f);
+                        const float d_tiles =
+                            2.2f +
+                            world_r * (0.65f + 0.20f * charge) * ease *
+                                (0.88f + 0.16f * static_cast<float>(g));
+                        float gx = 0.0f;
+                        float gy = 0.0f;
+                        project_iso(basis, std::cos(ga) * d_tiles,
+                                    std::sin(ga) * d_tiles, gx, gy);
+                        const int var = static_cast<int>(
+                            (phase + static_cast<std::uint32_t>(g)) & 3u);
+                        stamp_sprite(modules, screen_w, screen_h,
+                                     atlas::Sheet::Particles,
+                                     vfx_sprites::kPushAirGustBase + var,
+                                     static_cast<int>(std::lround(gx)),
+                                     static_cast<int>(std::lround(gy - 14.0f)));
+                    }
+                }
+                // Layer 3: Billowing forward earthy dust plume (Push_Force.xml
+                // Emitter 2: Particle 69, 45 deg cone, decelerating with drag).
+                const int puff_count =
+                    10 + static_cast<int>(std::lround(charge * 4.0f));
+                for (int p = 0; p < puff_count; ++p) {
+                    const std::uint32_t ps =
+                        phase + static_cast<std::uint32_t>(p) * 41u;
+                    const float h1 = jitter01(ps);
+                    const float h2 = jitter01(ps + 73u);
+                    const float h3 = jitter01(ps + 151u);
+                    const float a = aim_world + (h1 - 0.5f) * 0.82f;
+                    const float delay = 0.02f + 0.045f * h3;
+                    const float life = 0.70f + 0.24f * h2;
+                    if (age_sec < delay || age_sec > delay + life) {
+                        continue;
+                    }
+                    const float u = clamp_ratio((age_sec - delay) / life);
+                    const float drag_r = 1.0f - std::exp(-4.0f * u);
+                    const float d_tiles =
+                        (1.0f + 1.8f * h2) +
+                        world_r * (0.40f + 0.58f * h3) *
+                            (0.85f + 0.25f * charge) * drag_r;
+                    float px = 0.0f;
+                    float py = 0.0f;
+                    project_iso(basis, std::cos(a) * d_tiles,
+                                std::sin(a) * d_tiles, px, py);
+                    const float lift = 12.0f * std::pow(u, 0.75f);
+                    const int var =
+                        static_cast<int>((ps + static_cast<std::uint32_t>(p)) & 3u);
+                    int fidx = vfx_sprites::kPushDustFadeBase + var;
+                    if (u < 0.20f) {
+                        fidx = vfx_sprites::kPushDustSmallBase + var;
+                    } else if (u < 0.48f) {
+                        fidx = vfx_sprites::kPushDustMedBase + var;
+                    } else if (u < 0.74f) {
+                        fidx = vfx_sprites::kPushDustLargeBase + var;
+                    }
+                    stamp_sprite(
+                        modules, screen_w, screen_h, atlas::Sheet::Particles,
+                        fidx, static_cast<int>(std::lround(px)),
+                        static_cast<int>(std::lround(py - 10.0f - lift)));
+                }
+            }
+            break;
+        }
         }
     }
 }
@@ -4162,6 +4333,34 @@ void draw_charge_swirl(const d2::v113c::Modules& modules, unsigned screen_w,
     }
     const float p = clamp_ratio(input.chargeProgress);
     const Elements els = input.queueElements;
+    // Bare Push (Force or Area) has no blue wireframe charge ring in Magicka 1:
+    // quick taps show nothing, and sustained hold-charges gently draw soft
+    // air/dust wisps inward toward the wizard's feet.
+    if (els == Elements::None) {
+        if (p < 0.14f || !atlas::is_loaded(atlas::Sheet::Particles)) {
+            return;
+        }
+        const float cp = clamp_ratio((p - 0.14f) / 0.86f);
+        const float rx = 34.0f - 18.0f * cp;
+        const float ry = rx * 0.50f;
+        const float spin = static_cast<float>(now_ms) * (0.0045f + 0.0055f * cp);
+        const int wisps = (cp > 0.50f) ? 4 : 3;
+        for (int i = 0; i < wisps; ++i) {
+            const float a = spin + kPi * 2.0f * static_cast<float>(i) /
+                                       static_cast<float>(wisps);
+            const int mx = px + static_cast<int>(std::lround(std::cos(a) * rx));
+            const int my =
+                (py - 8) + static_cast<int>(std::lround(std::sin(a) * ry));
+            const int frame =
+                ((i & 1) == 0 ? vfx_sprites::kPushDustSmallBase
+                              : vfx_sprites::kPushAirGustBase) +
+                static_cast<int>(((now_ms / 90u) + static_cast<std::uint32_t>(i)) & 3u);
+            stamp_sprite(modules, screen_w, screen_h, atlas::Sheet::Particles,
+                         frame, mx, my);
+        }
+        return;
+    }
+
     const DWORD outer_col = outer_element_color(els);
     const float rx = 20.0f + 14.0f * (1.0f - p * 0.35f);
     const float ry = rx * 0.52f;

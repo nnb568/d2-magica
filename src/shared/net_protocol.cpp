@@ -890,7 +890,7 @@ bool decode_s2c_cast_effect_events(
     out.reserve(count);
     for (std::uint8_t i = 0; i < count; ++i) {
         const std::uint8_t kindRaw = r.u8();
-        if (kindRaw > static_cast<std::uint8_t>(shared::CastEffectKind::WeaponWave)) {
+        if (kindRaw > static_cast<std::uint8_t>(shared::CastEffectKind::PushForce)) {
             return false;
         }
         shared::CastEffectVisual e{};

@@ -2,6 +2,21 @@
 
 Concise record of completed work and remaining gaps; does not replace `docs/magicka_spec.md`.
 
+## RMB Walk Fix & Authentic Magicka 1 Push VFX (`Shift+RMB` / `RMB`)
+
+- **RMB input & Force Push (`src/client/input_hook.cpp`):**
+  - Removed the pass-through that forwarded empty-queue world `WM_RBUTTONDOWN` to Diablo II (which caused RMB to walk). Plain RMB in the game world with an empty queue now casts Magicka 1 **Force Push** (`CastType::Force`, `SpellType::Push`), matching `Shift+RMB` **Area Push**.
+  - Added `mouse_over_d2_bottom_hud()` (`D2CLIENT_MouseY + 48 >= D2CLIENT_ScreenSizeY`) so plain RMB still works on the bottom 48px D2 HUD strip (belt potions/buttons) and in open D2 UI panels (`mouse_cast_blocked()`).
+  - Added `g_rmb_swallowed` tracking so paired `WM_RBUTTONUP` events are always swallowed when `WM_RBUTTONDOWN` was handled or cooldown-gated.
+- **Authentic Magicka 1 Push sprites (`tools/build_magicka_vfx.py`, `src/shared/vfx_sprites.hpp`, `vfx_particles.dc6`, `vfx_world.dc6`):**
+  - Audited `Magicka.exe` (`PushSpell`, `Push_Area.xml`, `Push_Force.xml`): replaced the static brown `ParticlesD[1,7]` `PushRing` with 8 progressive expanding silver-white shockwave rings built from Magicka 1's actual **Particle 70** (`ParticlesB[0,6]`, scaling `64×34` → `244×126` px).
+  - Built 4 billowing earthy-tan dust cloud tiers (`PushDustSmall`/`Med`/`Large`/`Fade`) and cool silver-grey `PushAirGust` from Magicka 1's **Particle 69** (`ParticlesB[0,5]`) plus 16-direction `PushWindCone` from **Particle 5** (`ParticlesA[0,5]`), tuned for additive blending without white blowout and Bayer-dithered feathering.
+- **Physics-driven Push rendering & clean Push charge (`src/shared/cast_bridge.hpp`, `src/shared/net_protocol.cpp`, `src/server/spell_executor.cpp`, `src/client/vfx_renderer.cpp`):**
+  - Added `CastEffectKind::PushArea` and `CastEffectKind::PushForce` to `cast_bridge.hpp` and `net_protocol.cpp`; `cast_area` and `cast_force` now emit timed, seeded `CastEffectVisual` events (fixing Force Push's `10.0f` range on tap and scaling Area Push knockback with charge).
+  - Rendered `PushArea` as an expanding air shockwave ring + 18–24 radial earthy dust clouds with exponential air-drag deceleration and gentle upward drift, and `PushForce` as a directional wind cone + fast leading cool air gusts + billowing forward dust plume.
+  - Replaced `draw_charge_swirl`'s jagged blue/white wireframe polygons for bare Push (`Elements::None`) with silent quick taps (`p < 0.14`) and subtle inward-converging dust/air wisps on sustained holds.
+- **Verification:** `test_core` expanded to **157/157** (ASan+UBSan clean, adding `PushArea`/`PushForce` protocol round-trip test), `MagickaMod.dll` built cleanly (0 warnings), DC6 atlases verified visually over a D2 frame, and deployed via `./install.sh`.
+
 ## GitHub Release-Readiness, CI & Repository Hygiene
 
 - **License, docs & community files (`LICENSE`, `README.md`, `installer/README.txt`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `docs/CODE_INDEX.md`):**

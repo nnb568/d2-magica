@@ -3456,10 +3456,11 @@ void cast_area(void* game, void* player, std::uint32_t player_id,
     }
 
     if (spell.type == SpellType::Push) {
-        const float push_radius = 7.5f * ::magicka::AreaRadiusMultiplier(profile);
-        spawn_world_object(shared::WorldObjectKind::PushWave, player_id, origin,
-                           point_at(Point{}, angle, 100.0f), push_radius, 1.0f,
-                           0.0f, 0.55f, spell);
+        const float charge = std::clamp(spell.charge, 0.0f, 1.0f);
+        const float push_radius =
+            7.5f * ::magicka::AreaRadiusMultiplier(profile);
+        push_cast_effect(shared::CastEffectKind::PushArea, origin, origin,
+                         Elements::None, push_radius, tickMs, 1080u, charge);
         for (void* unit : collect_enemies(player, origin, push_radius)) {
             Point pos{};
             if (!d2api::get_position(unit, pos)) continue;
@@ -3467,7 +3468,8 @@ void cast_area(void* game, void* player, std::uint32_t player_id,
             if (is_town_protected_ally(player_id, unit)) continue;
             d2api::knockback_unit(
                 game, unit, origin,
-                3.2f * ::magicka::KnockbackMultiplier(profile, spell.elements));
+                (1.6f + 2.4f * charge) *
+                    ::magicka::KnockbackMultiplier(profile, spell.elements));
         }
         play_sound(assets::kSfxPushArea);
         return;
@@ -3685,16 +3687,18 @@ void cast_force(void* game, void* player, std::uint32_t player_id,
     }
 
     if (spell.type == SpellType::Push) {
-        spawn_world_object(shared::WorldObjectKind::PushWave, player_id, origin,
-                           target, 10.0f * charge, 1.0f, 0.0f, 0.6f, spell);
-        for (void* unit : cone_enemies(player, origin, angle, kPi / 3.0f, 10.0f)) {
+        constexpr float kPushRange = 10.0f;
+        const Point aim_end = point_at(origin, angle, kPushRange);
+        push_cast_effect(shared::CastEffectKind::PushForce, origin, aim_end,
+                         Elements::None, kPushRange, tickMs, 980u, charge);
+        for (void* unit : cone_enemies(player, origin, angle, kPi / 4.5f, kPushRange)) {
             Point pos{};
             if (!d2api::get_position(unit, pos)) continue;
             if (segment_blocked_by_shield(origin, pos)) continue;
             if (is_town_protected_ally(player_id, unit)) continue;
             d2api::knockback_unit(
                 game, unit, origin,
-                (1.0f + 2.5f * charge) *
+                (1.4f + 2.6f * charge) *
                     ::magicka::KnockbackMultiplier(profile, spell.elements));
         }
         play_sound(assets::kSfxPushForce);

@@ -91,6 +91,7 @@ bool g_charge_sound_played = false;
 bool g_channeling = false;
 DWORD g_channel_start_ms = 0;
 bool g_channel_seen_active = false;
+bool g_rmb_swallowed = false;
 
 DWORD g_cast_cd_until_ms = 0;
 DWORD g_boost_cd_until_ms = 0;
@@ -322,6 +323,29 @@ bool mouse_cast_blocked() {
            ui_var_open(kUiMerc);
 }
 
+bool mouse_over_d2_bottom_hud() {
+    const d2::v113c::Modules modules = d2::v113c::resolve_modules();
+    if (modules.d2client == 0) {
+        return false;
+    }
+    const std::uintptr_t mouse_y_addr =
+        d2::v113c::rva(modules.d2client, d2::v113c::d2client::MouseY);
+    const std::uintptr_t screen_h_addr =
+        d2::v113c::rva(modules.d2client, d2::v113c::d2client::ScreenSizeY);
+    if (mouse_y_addr == 0 || screen_h_addr == 0) {
+        return false;
+    }
+    const DWORD mouse_y =
+        *reinterpret_cast<const volatile DWORD*>(mouse_y_addr);
+    DWORD screen_h =
+        *reinterpret_cast<const volatile DWORD*>(screen_h_addr);
+    if (screen_h < 480u || screen_h > 2160u) {
+        screen_h = 600u;
+    }
+    // Bottom 48px D2 HUD strip (belt potion slots, skill buttons, orbs).
+    return mouse_y + 48u >= screen_h;
+}
+
 bool resolve_cursor_world_coords(std::int32_t& out_x, std::int32_t& out_y) {
     const d2::v113c::Modules modules = d2::v113c::resolve_modules();
     if (modules.d2client == 0 || modules.d2common == 0) {
@@ -503,6 +527,7 @@ void cancel_active_cast(bool send_stop_channel) {
         g_charge_sound_played = false;
         log_line("Charge cancelled");
     }
+    g_rmb_swallowed = false;
     if (was_active) {
         release_capture_safe();
     }
@@ -908,6 +933,7 @@ LRESULT wnd_proc_impl(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
             g_charging = false;
             g_charge_start_ms = 0;
             g_charge_sound_played = false;
+            g_rmb_swallowed = false;
             release_capture_safe();
             log_queue("Queue after cast", g_queue);
             publish_client_input();
@@ -926,8 +952,14 @@ LRESULT wnd_proc_impl(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
             g_channeling = false;
             g_channel_start_ms = 0;
             g_channel_seen_active = false;
+            g_rmb_swallowed = false;
             release_capture_safe();
             publish_client_input();
+            return 0;
+        }
+
+        if (g_rmb_swallowed) {
+            g_rmb_swallowed = false;
             return 0;
         }
 
@@ -990,24 +1022,28 @@ LRESULT wnd_proc_impl(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
             magicka::shared::cast_bridge().snapshot_hud();
         const DWORD now = ::GetTickCount();
 
-        if (g_queue.Empty()) {
-            if (!shift) {
-                // Plain RMB with an empty queue belongs to D2 (skills, town
-                // portal scrolls, movement).
-                return ::CallWindowProcA(orig, hwnd, msg, wparam, lparam);
-            }
+        if (g_queue.Empty() && !shift && mouse_over_d2_bottom_hud()) {
+            // Allow plain RMB on the bottom D2 HUD strip (e.g. belt potions).
+            // Never pass world RMB to D2 so RMB cannot initiate walking.
+            g_rmb_swallowed = false;
+            return ::CallWindowProcA(orig, hwnd, msg, wparam, lparam);
         }
         if (cast_on_cooldown(hud, now)) {
+            g_rmb_swallowed = true;
             return 0;
         }
         if (g_queue.Empty()) {
-            // Shift+RMB with an empty queue charges a bare Area Push.
+            // Empty queue RMB casts Force Push (plain RMB) or Area Push
+            // (Shift+RMB), matching Magicka 1; never walks.
             g_charging = true;
-            g_charge_cast_type = CastType::Area;
+            g_charge_cast_type = cast_type;
             g_charge_start_ms = ::GetTickCount();
             g_charge_sound_played = false;
+            g_rmb_swallowed = true;
             ::SetCapture(hwnd);
-            log_line("Charge start: Shift+RMB empty queue (Area Push)");
+            log_line("Charge start: %s empty queue (%s Push)",
+                     shift ? "Shift+RMB" : "RMB",
+                     shift ? "Area" : "Force");
             publish_client_input();
             return 0;
         }
@@ -1022,6 +1058,7 @@ LRESULT wnd_proc_impl(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
             g_charge_cast_type = cast_type;
             g_charge_start_ms = ::GetTickCount();
             g_charge_sound_played = false;
+            g_rmb_swallowed = true;
             ::SetCapture(hwnd);
             log_line("Charge start: %s", cast_type_name(cast_type));
             publish_client_input();
@@ -1037,6 +1074,7 @@ LRESULT wnd_proc_impl(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
             g_channeling = true;
             g_channel_start_ms = ::GetTickCount();
             g_channel_seen_active = false;
+            g_rmb_swallowed = true;
             ::SetCapture(hwnd);
             log_queue("Queue after channel start", g_queue);
             publish_client_input();
@@ -1054,6 +1092,7 @@ LRESULT wnd_proc_impl(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
         start_client_cast_cd(
             SpellCastCooldownMs(spell.type, cast_type, upgrades.gear), now);
         g_queue.Clear();
+        g_rmb_swallowed = true;
         log_queue("Queue after cast", g_queue);
         publish_client_input();
         return 0;

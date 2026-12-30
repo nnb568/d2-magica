@@ -296,7 +296,7 @@ constexpr FrameInfo kBeamsFrames[] = {
 };
 
 constexpr char kParticlesPath[] = "data\\global\\ui\\magicka\\vfx_particles";
-constexpr std::int32_t kParticlesFrameCount = 182;
+constexpr std::int32_t kParticlesFrameCount = 218;
 constexpr std::int32_t kFireExplBase = 0;
 constexpr std::int32_t kFireExplCount = 8;
 constexpr std::int32_t kFireSprayBase = 8;
@@ -367,6 +367,18 @@ constexpr std::int32_t kPortalOrangeBase = 177;
 constexpr std::int32_t kPortalOrangeCount = 1;
 constexpr std::int32_t kTornadoBase = 178;
 constexpr std::int32_t kTornadoCount = 4;
+constexpr std::int32_t kPushDustSmallBase = 182;
+constexpr std::int32_t kPushDustSmallCount = 4;
+constexpr std::int32_t kPushDustMedBase = 186;
+constexpr std::int32_t kPushDustMedCount = 4;
+constexpr std::int32_t kPushDustLargeBase = 190;
+constexpr std::int32_t kPushDustLargeCount = 4;
+constexpr std::int32_t kPushDustFadeBase = 194;
+constexpr std::int32_t kPushDustFadeCount = 4;
+constexpr std::int32_t kPushAirGustBase = 198;
+constexpr std::int32_t kPushAirGustCount = 4;
+constexpr std::int32_t kPushWindConeBase = 202;
+constexpr std::int32_t kPushWindConeCount = 16;
 constexpr FrameInfo kParticlesFrames[] = {
     {96, 96, 3},
     {96, 96, 3},
@@ -550,6 +562,42 @@ constexpr FrameInfo kParticlesFrames[] = {
     {64, 96, 3},
     {64, 96, 3},
     {64, 96, 3},
+    {56, 56, 3},
+    {56, 56, 3},
+    {56, 56, 3},
+    {56, 56, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {102, 102, 3},
+    {102, 102, 3},
+    {102, 102, 3},
+    {102, 102, 3},
+    {112, 112, 3},
+    {112, 112, 3},
+    {112, 112, 3},
+    {112, 112, 3},
+    {68, 68, 3},
+    {68, 68, 3},
+    {68, 68, 3},
+    {68, 68, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
+    {80, 80, 3},
 };
 
 constexpr char kWorldPath[] = "data\\global\\ui\\magicka\\vfx_world";
@@ -647,14 +695,14 @@ constexpr FrameInfo kWorldFrames[] = {
     {96, 56, 3},
     {96, 56, 3},
     {112, 64, 3},
-    {112, 60, 3},
-    {112, 60, 3},
-    {112, 60, 3},
-    {112, 60, 3},
-    {112, 60, 3},
-    {112, 60, 3},
-    {112, 60, 3},
-    {112, 60, 3},
+    {64, 34, 3},
+    {90, 46, 3},
+    {118, 60, 3},
+    {146, 76, 3},
+    {172, 90, 3},
+    {198, 102, 3},
+    {222, 114, 3},
+    {244, 126, 3},
     {56, 56, 5},
     {56, 56, 3},
 };

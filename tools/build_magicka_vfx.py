@@ -646,6 +646,109 @@ def build_particles(loader: TextureLoader):
               (64, 96))
         for i in range(4)
     ], 3)
+
+    # Authentic Magicka 1 Push_Area.xml / Push_Force.xml dust & wind sprites:
+    # - Particle 69 == ParticlesB cell (0,5): billowing warm earthy tan-grey dust puff
+    # - Particle 5  == ParticlesA cell (0,5): directional air/wind blast wedge
+    bayer4 = (np.array([
+        [0, 8, 2, 10],
+        [12, 4, 14, 6],
+        [3, 11, 1, 9],
+        [15, 7, 13, 5],
+    ], dtype=np.float32) / 16.0 - 0.5)
+
+    def _push_dust_puff(
+        cell_img: Image.Image,
+        size: tuple[int, int],
+        peak_rgb: tuple[float, float, float],
+        rot_deg: float = 0.0,
+        flip_x: bool = False,
+    ) -> Image.Image:
+        src = cell_img.convert("RGBA")
+        if flip_x:
+            src = src.transpose(Image.FLIP_LEFT_RIGHT)
+        if rot_deg != 0.0:
+            src = src.rotate(rot_deg, resample=Image.BICUBIC, expand=False)
+        src = _size(src, size)
+        arr = np.asarray(src, dtype=np.float32)
+        h, w = arr.shape[:2]
+        yy, xx = np.mgrid[0:h, 0:w]
+        nx = (xx - (w - 1) * 0.5) / max((w - 1) * 0.5, 1.0)
+        ny = (yy - (h - 1) * 0.5) / max((h - 1) * 0.5, 1.0)
+        r = np.clip(np.sqrt(nx * nx + ny * ny), 0.0, 1.0)
+        # Extract cloud texture density from source RGB+alpha, normalize gently
+        # so warm earthy dust reads cleanly in additive mode without clipping.
+        luma = (0.30 * arr[..., 0] + 0.58 * arr[..., 1] + 0.12 * arr[..., 2]) / 255.0
+        alpha = arr[..., 3] / 255.0
+        density = luma * (0.45 + 0.55 * alpha)
+        dmax = float(np.percentile(density, 99.0)) if density.size else 1.0
+        density = np.clip(density / max(dmax, 0.08), 0.0, 1.0)
+        # Smooth radial feathering + 3D top-left billow lighting.
+        radial = np.clip(1.0 - r * r, 0.0, 1.0) ** 0.72
+        shade = np.clip(1.10 - 0.18 * nx - 0.22 * ny, 0.68, 1.24)
+        mask = np.clip((density ** 0.85) * radial * shade, 0.0, 1.0)
+        # Subtle 4x4 Bayer dithering near additive cutoff for feather-soft edges.
+        dither = bayer4[yy % 4, xx % 4] * 0.085
+        mask = np.clip(mask + dither * np.clip(mask * 3.0, 0.0, 1.0), 0.0, 1.0)
+        out = np.zeros((h, w, 4), dtype=np.uint8)
+        out[..., 0] = np.clip(mask * peak_rgb[0], 0.0, 255.0).astype(np.uint8)
+        out[..., 1] = np.clip(mask * peak_rgb[1], 0.0, 255.0).astype(np.uint8)
+        out[..., 2] = np.clip(mask * peak_rgb[2], 0.0, 255.0).astype(np.uint8)
+        out[..., 3] = 255
+        return Image.fromarray(out, "RGBA")
+
+    dust_sources = [
+        (_cell(b[0], 0, 5), 0.0, False),
+        (_cell(b[1], 0, 5), 35.0, False),
+        (_cell(b[2], 0, 5), -28.0, False),
+        (_cell(b[0], 0, 5), 95.0, True),
+    ]
+    add_group(frames, groups, "PushDustSmall", [
+        _push_dust_puff(c_img, (56, 56), (56.0, 50.0, 40.0), rot, flp)
+        for c_img, rot, flp in dust_sources
+    ], 3)
+    add_group(frames, groups, "PushDustMed", [
+        _push_dust_puff(c_img, (80, 80), (58.0, 52.0, 42.0), rot + 20.0, flp)
+        for c_img, rot, flp in dust_sources
+    ], 3)
+    add_group(frames, groups, "PushDustLarge", [
+        _push_dust_puff(c_img, (102, 102), (50.0, 44.0, 36.0), rot - 15.0, flp)
+        for c_img, rot, flp in dust_sources
+    ], 3)
+    add_group(frames, groups, "PushDustFade", [
+        _push_dust_puff(c_img, (112, 112), (34.0, 30.0, 24.0), rot + 45.0, not flp)
+        for c_img, rot, flp in dust_sources
+    ], 3)
+    # Cool pale silver-blue-grey leading air gust (Push_Force.xml Emitter 3:
+    # Hue=160, Sat=0.45) for crisp wind punch ahead of the earthy dust cloud.
+    add_group(frames, groups, "PushAirGust", [
+        _push_dust_puff(c_img, (68, 68), (54.0, 62.0, 70.0), rot + 15.0, flp)
+        for c_img, rot, flp in dust_sources
+    ], 3)
+
+    # Directional air-cone blast from ParticlesA cell (0,5) (Particle 5 in
+    # Push_Force.xml). Source points downward (+Y), rotate +90 so it points +X
+    # for rot16's 16-direction convention.
+    wind_raw = _cell(a, 0, 5).rotate(90, resample=Image.BICUBIC, expand=False)
+    wind_arr = np.asarray(_size(wind_raw, (68, 44)).convert("RGBA"), dtype=np.float32)
+    wh, ww = wind_arr.shape[:2]
+    wyy, wxx = np.mgrid[0:wh, 0:ww]
+    wluma = (0.30 * wind_arr[..., 0] + 0.58 * wind_arr[..., 1] + 0.12 * wind_arr[..., 2]) / 255.0
+    walpha = wind_arr[..., 3] / 255.0
+    wdens = wluma * (0.4 + 0.6 * walpha)
+    wdmax = float(np.percentile(wdens, 99.0)) if wdens.size else 1.0
+    wdens = np.clip(wdens / max(wdmax, 0.08), 0.0, 1.0)
+    wx = (wxx - (ww - 1) * 0.5) / max((ww - 1) * 0.5, 1.0)
+    wy = (wyy - (wh - 1) * 0.5) / max((wh - 1) * 0.5, 1.0)
+    wrad = np.clip(1.0 - (wx * wx + wy * wy), 0.0, 1.0) ** 0.55
+    wmask = np.clip(wdens * wrad, 0.0, 1.0)
+    wind_out = np.zeros((wh, ww, 4), dtype=np.uint8)
+    wind_out[..., 0] = np.clip(wmask * 86.0, 0.0, 255.0).astype(np.uint8)
+    wind_out[..., 1] = np.clip(wmask * 92.0, 0.0, 255.0).astype(np.uint8)
+    wind_out[..., 2] = np.clip(wmask * 98.0, 0.0, 255.0).astype(np.uint8)
+    wind_out[..., 3] = np.clip(wmask * 255.0, 0.0, 255.0).astype(np.uint8)
+    add_group(frames, groups, "PushWindCone",
+              rot16(Image.fromarray(wind_out, "RGBA"), 80), 3)
     return frames, groups
 
 
@@ -794,6 +897,7 @@ def build_world(loader: TextureLoader):
     buffs = loader.tex2d("Buffs")
     decals = loader.tex2d("decals")
     a = loader.tex3d("ParticlesA")[0]
+    b = loader.tex3d("ParticlesB")
     c = loader.tex3d("ParticlesC")
     d = loader.tex3d("ParticlesD")
     earth = loader.tex2d("earthSelfTest")
@@ -918,8 +1022,50 @@ def build_world(loader: TextureLoader):
     pent[..., :3] = np.clip((lum * 255.0 + (1.0 - lum) * 70.0) * a_f * np.array([1.2, 0.65, 1.5]), 0.0, 255.0)
     pent[..., 3] = 255.0
     add_group(frames, groups, "Pentagram", [Image.fromarray(pent.astype(np.uint8), "RGBA")], 3)
-    add_group(frames, groups, "PushRing",
-              [_size(_cell(z, 1, 7), (112, 60)) for z in d[:8]], 3)
+    # Authentic Magicka 1 Push_Area.xml shockwave ring (Particle 70 ==
+    # ParticlesB cell (0,6)): 8 progressive expanding isometric rings growing
+    # smoothly from 60x32 up to 244x126 (within D2's 256px DC6 cell cap) and
+    # fading from crisp silver-white air compression to soft mist.
+    ring_src = _cell(b[0], 0, 6).convert("RGBA")
+    ring_hi = _cell(a, 0, 6).convert("RGBA")
+    bayer4_w = (np.array([
+        [0, 8, 2, 10],
+        [12, 4, 14, 6],
+        [3, 11, 1, 9],
+        [15, 7, 13, 5],
+    ], dtype=np.float32) / 16.0 - 0.5)
+    push_ring_frames: list[Image.Image] = []
+    ring_specs = (
+        ((64, 34),  (104.0, 102.0, 96.0)),
+        ((90, 46),  (98.0, 96.0, 90.0)),
+        ((118, 60), (88.0, 86.0, 80.0)),
+        ((146, 76), (76.0, 74.0, 68.0)),
+        ((172, 90), (64.0, 62.0, 56.0)),
+        ((198, 102), (52.0, 50.0, 46.0)),
+        ((222, 114), (40.0, 38.0, 35.0)),
+        ((244, 126), (30.0, 29.0, 26.0)),
+    )
+    for idx, (sz, peak) in enumerate(ring_specs):
+        base_r = np.asarray(_size(ring_src, sz), dtype=np.float32)
+        hi_r = np.asarray(_size(ring_hi, sz), dtype=np.float32)
+        # Blend soft ParticlesB ring with crisp ParticlesA ring highlight early.
+        hi_w = max(0.0, 0.45 - idx * 0.06)
+        bluma = (base_r[..., 0] + base_r[..., 1] + base_r[..., 2]) / (3.0 * 255.0)
+        hluma = (hi_r[..., 0] + hi_r[..., 1] + hi_r[..., 2]) / (3.0 * 255.0)
+        dens = np.clip(bluma * (1.0 - hi_w) + hluma * hi_w, 0.0, 1.0)
+        dmax = float(np.percentile(dens, 99.5)) if dens.size else 1.0
+        dens = np.clip(dens / max(dmax, 0.1), 0.0, 1.0)
+        rh, rw = dens.shape
+        ryy, rxx = np.mgrid[0:rh, 0:rw]
+        dith = bayer4_w[ryy % 4, rxx % 4] * 0.07
+        dens = np.clip(dens + dith * np.clip(dens * 3.0, 0.0, 1.0), 0.0, 1.0)
+        rout = np.zeros((rh, rw, 4), dtype=np.uint8)
+        rout[..., 0] = np.clip(dens * peak[0], 0.0, 255.0).astype(np.uint8)
+        rout[..., 1] = np.clip(dens * peak[1], 0.0, 255.0).astype(np.uint8)
+        rout[..., 2] = np.clip(dens * peak[2], 0.0, 255.0).astype(np.uint8)
+        rout[..., 3] = 255
+        push_ring_frames.append(Image.fromarray(rout, "RGBA"))
+    add_group(frames, groups, "PushRing", push_ring_frames, 3)
 
     armor = _fresnel(_size(earth, (56, 56)), power=0.5, floor=0.85)
     armor.alpha_composite(_size(_cell(a, 0, 7), (40, 40)), (8, 8))

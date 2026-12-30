@@ -1807,6 +1807,55 @@ void RegisterTests() {
             CHECK(std::abs(tile.y - 100) <= 32);
         }
     });
+
+    AddTest("net_protocol: PushArea and PushForce CastEffectVisual round-trip", [] {
+        std::vector<shared::CastEffectVisual> in(2);
+        in[0].kind = shared::CastEffectKind::PushArea;
+        in[0].startX = 5100;
+        in[0].startY = 4800;
+        in[0].endX = 5100;
+        in[0].endY = 4800;
+        in[0].elements = Elements::None;
+        in[0].scale = 7.5f;
+        in[0].charge = 0.65f;
+        in[0].stackCount = 1u;
+        in[0].startTickMs = 10000u;
+        in[0].expiresTickMs = 11080u;
+        in[0].seed = 0x123456u;
+
+        in[1].kind = shared::CastEffectKind::PushForce;
+        in[1].startX = 5100;
+        in[1].startY = 4800;
+        in[1].endX = 5110;
+        in[1].endY = 4805;
+        in[1].elements = Elements::None;
+        in[1].scale = 10.0f;
+        in[1].charge = 0.25f;
+        in[1].stackCount = 1u;
+        in[1].startTickMs = 10000u;
+        in[1].expiresTickMs = 10980u;
+        in[1].seed = 0x654321u;
+
+        const auto pkts = net::encode_s2c_cast_effect_events(in, 10000u);
+        CHECK(pkts.size() == 1u);
+        net::PacketHeader env{};
+        CHECK(net::parse_envelope(pkts[0].data(), pkts[0].size(),
+                                  net::kD2OpcodeS2C, env));
+        CHECK(env.type == net::MsgType::S2C_CastEffectEvents);
+        std::vector<shared::CastEffectVisual> out;
+        CHECK(net::decode_s2c_cast_effect_events(env.body, env.bodyLen,
+                                                 20000u, out));
+        CHECK(out.size() == 2u);
+        CHECK(out[0].kind == shared::CastEffectKind::PushArea);
+        CHECK(out[0].startX == 5100 && out[0].startY == 4800);
+        CHECK(std::abs(out[0].scale - 7.5f) < 0.02f);
+        CHECK(std::abs(out[0].charge - 0.65f) < 0.01f);
+        CHECK(out[0].expiresTickMs - out[0].startTickMs == 1080u);
+        CHECK(out[1].kind == shared::CastEffectKind::PushForce);
+        CHECK(out[1].endX == 5110 && out[1].endY == 4805);
+        CHECK(std::abs(out[1].scale - 10.0f) < 0.02f);
+        CHECK(out[1].expiresTickMs - out[1].startTickMs == 980u);
+    });
 }
 
 } // namespace

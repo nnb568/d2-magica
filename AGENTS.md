@@ -40,7 +40,7 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
   cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw32-toolchain.cmake
   cmake --build build -j"$(nproc)"
   ```
-- **Native unit tests for core and network protocol (`test_core`, 156 tests, no Wine/D2 required):**
+- **Native unit tests for core and network protocol (`test_core`, 157 tests, no Wine/D2 required):**
   ```bash
   g++ -std=c++17 -O2 -Isrc src/core/magicka_core.cpp src/core/upgrades.cpp src/core/monster_tactics.cpp src/shared/net_protocol.cpp src/tests/test_core.cpp -o /tmp/d2_magicka_test_core && /tmp/d2_magicka_test_core && rm -f /tmp/d2_magicka_test_core
   ```
@@ -59,7 +59,7 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
   ```
 - **Build release ZIP for GitHub Releases (tests + DLL + mod-only files and 5 patched Excel tables + universal installers, without vanilla D2 executables/MPQs):**
   ```bash
-  ./scripts/package_release.sh --version v0.1.1
+  ./scripts/package_release.sh --version v0.1.2
   ```
 - **Rebuild VFX atlases (when sprites change):**
   ```bash
@@ -110,7 +110,7 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
 | `src/d2/patcher.hpp` | 97 | Inline/CALL memory patcher interface (incl. `abandon()`) |
 | `src/d2/patcher.cpp` | 177 | Thread-safe memory patcher with immortal mutex, RAII page protection, atomic 8-byte merged writes, `FlushInstructionCache`, rollback, and `abandon()` |
 | `src/shared/barrier_collision.hpp` | 467 | Pure 4-connected rasterization of solid barriers (`ShieldSphere`, `ShieldDisc`, `StoneWall`/`IceWall`, finite/clamped radius), `BarrierCollisionTracker` with bitwise preservation of map walls and deferred cleanup, and thread-safe D2 1.13c adapter `D2RoomCollisionOps` (`Room1->Coll` `0x0009` on server and client) |
-| `src/shared/cast_bridge.hpp` | 638 | Thread-safe client state buffer (`queueSlots`/`queueCount` in `CastCommand`, atomic `clear_all()`, saturation-safe `StopChannel`, `append_lightning_arcs`/`append_cast_effects`/`prune_expired_vfx`, `worldObjectsStampMs`, `UnitStatusVisual` with `unitType`/`hasteActive`, Overcharge/ManaShield/Cooldown snapshots, beams, arcs `kArcCapacity=128`, VFX, sounds) |
+| `src/shared/cast_bridge.hpp` | 640 | Thread-safe client state buffer (`queueSlots`/`queueCount` in `CastCommand`, atomic `clear_all()`, saturation-safe `StopChannel`, `append_lightning_arcs`/`append_cast_effects`/`prune_expired_vfx`, `PushArea`/`PushForce` effects, `worldObjectsStampMs`, `UnitStatusVisual` with `unitType`/`hasteActive`, Overcharge/ManaShield/Cooldown snapshots, beams, arcs `kArcCapacity=128`, VFX, sounds) |
 | `src/shared/net_protocol.hpp` | 195 | Pure C++17 binary multiplayer protocol (`0x66`/`0xAE` envelopes with `'M','G','K',1` magic, `472` B cap, `MultipartAssembler<T>`, all C2S/S2C codecs with no Windows/D2 dependencies) |
 | `src/shared/net_protocol.cpp` | 1041 | Server-authoritative C2S (`CastCommand` raw intent, `ClientInput`, `ProfileHello`) and validated S2C (`HudState`, clamped `UpgradeState`, bounded `WorldSnapshot`/`UnitStatuses`/`Sounds`, `BeamsSnapshot`, wrap-safe `ArcEvents`/`CastEffectEvents`) encoding/decoding with relative timestamps |
 | `src/shared/net_transport.hpp` | 61 | D2Net transport API (`install/uninstall_net_transport(bool)`, `client_on_frame`, `client_on_exit_game`, `server_send_packet`, `server_drain_player_inbox`) |
@@ -121,15 +121,15 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
 | `src/shared/enemy_stone_sprites.hpp` | 70 | Auto-generated constants for the 4-tier Blender atlas `vfx_enemy_stone.dc6` (24 frames: `S/M/L/XL` × 6 modular 3D granite bastion pieces with exact dimensions and pivots) |
 | `src/shared/ground_fire_sprites.hpp` | 41 | Auto-generated constants for `vfx_ground_fire.dc6` (original D2 burning-house fire sprites `FX`/`FY`/`FZ`: 3 tiers × 37 frames, 25 FPS, exact base pivots) |
 | `src/shared/haste_sprites.hpp` | 24 | Auto-generated constants for `vfx_haste.dc6` (3 additive tiers × 16×8 `RN` + 4 cast flash frames) |
-| `src/shared/vfx_sprites.hpp` | 671 | Auto-generated frame indices for `vfx_beams` (240 frames: `Beams.xnb` rows, halos, 4×16 lightning strips)/`particles` (182 frames, incl. `LightningSourceGlow`)/`world.dc6` (60 frames) |
+| `src/shared/vfx_sprites.hpp` | 719 | Auto-generated frame indices for `vfx_beams` (240 frames: `Beams.xnb` rows, halos, 4×16 lightning strips)/`particles` (218 frames, incl. `LightningSourceGlow`, `PushDust*`, `PushAirGust`, `PushWindCone`)/`world.dc6` (60 frames, incl. 8 expanding `PushRing` shockwaves) |
 | `src/client/input_hook.hpp` | 52 | WndProc hook install/uninstall API, `element_queue_snapshot`, `reset_input_state_on_exit`, and `MagickWheelSnapshot` |
-| `src/client/input_hook.cpp` | 1354 | Exception-guarded, mutex-protected input interception (chain-safe WndProc subclass/teardown, `queueSlots` capture, guarded `ReleaseCapture`, Overcharge toggle on `V`, non-blocking `Q..F` during CD, `WM_MOUSEWHEEL`, `UI_SKILL`, `Shift+LMB`) |
+| `src/client/input_hook.cpp` | 1393 | Exception-guarded, mutex-protected input interception (chain-safe WndProc subclass/teardown, world RMB Force/Area Push without walking while preserving bottom D2 HUD/belt clicks, paired `WM_RBUTTONUP` swallow, `queueSlots` capture, guarded `ReleaseCapture`, Overcharge toggle on `V`, non-blocking `Q..F` during CD, `WM_MOUSEWHEEL`, `UI_SKILL`, `Shift+LMB`) |
 | `src/client/hud_hook.hpp` | 16 | HUD hook install/uninstall API |
 | `src/client/hud_hook.cpp` | 1436 | D2 render hook: W^X trampolines, unified active-hook guards & safe teardown ordering, client-side `Room1->Coll` sync, delta VFX pruning, network frame flush, thread-safe queue snapshot, Magick wheel, `DrawSkillTreeCall`, `sync_player_velocity`, player GFX and enemy stone states, D2 rain detection, SFX |
 | `src/client/upgrade_ui.hpp` | 24 | Native D2 skill tree replacement interface (`UI_SKILL`, 320×432, 3 tabs) |
 | `src/client/upgrade_ui.cpp` | 1063 | Native D2 skill tree replacement (`grimoire_back.dc6`, `grimoire_icons.dc6`, `buysellbtn.dc6`, tooltips with live Overcharge `[V:ON/OFF]`/ManaShield/SoftSkill/FCR/STR and Life Orb overlap protection in 640×480, `0xAC` D2GL) |
 | `src/client/vfx_renderer.hpp` | 42 | World VFX, HUD overlay rendering, and `unload_sprites` interface |
-| `src/client/vfx_renderer.cpp` | 4804 | HUD rendering (`OVER OFF/ON/OOM`, CD bar `0xA2`, `[M XX%]`, `[CD X.Xs]`), wrap-safe tick comparisons, sub-pixel pose sync for local/remote players (incl. remote Haste indicator) and monsters (`read_client_monster_pose` + `MonsterVisualMetrics`), size-adaptive perimeter enemy stone bastion, burning `Grease` fire, lightning, beams, `0xAC` D2GL, `int64` Haste trail, `AEGIS`, mines, shields, walls, boulders, sprays, statuses |
+| `src/client/vfx_renderer.cpp` | 5003 | HUD rendering (`OVER OFF/ON/OOM`, CD bar `0xA2`, `[M XX%]`, `[CD X.Xs]`), wrap-safe tick comparisons, sub-pixel pose sync for local/remote players (incl. remote Haste indicator) and monsters (`read_client_monster_pose` + `MonsterVisualMetrics`), authentic `PushArea`/`PushForce` dust+shockwave VFX and soft Push charge wisps, size-adaptive perimeter enemy stone bastion, burning `Grease` fire, lightning, beams, `0xAC` D2GL, `int64` Haste trail, `AEGIS`, mines, shields, walls, boulders, sprays, statuses |
 | `src/client/vfx_sprites_atlas.hpp` | 100 | Loader/renderer interface for the three DC6 VFX atlases, `vfx_haste.dc6`, `vfx_ground_fire.dc6`, `vfx_enemy_stone.dc6`, and 3D armor/frozen atlases (`draw_armor_frame`, `draw_frozen_frame`, `draw_ground_fire_frame`, `draw_enemy_stone_piece`) |
 | `src/client/vfx_sprites_atlas.cpp` | 617 | Lazy loading (with retry and auto-unload of all 10 DC6 slots), `D2GFX_DrawCellContext` cache, `Ice`/`Earth`/`Water`/`Steam`/`Poison`/`Shield` mappers, `draw_armor_frame`, `draw_frozen_frame`, `draw_ground_fire_frame`, and `draw_enemy_stone_piece` |
 | `src/server/d2_server_api.hpp` | 561 | D2 1.13c server API wrappers (`static` naked thunks, `GetProcAddress` cache, NaN-safe `fixed_damage`, `get_room`, `has_line_collision` `#10686`, `teleport_unit_exact`, `get_level_id`/`act_from_level_id`/`is_town_level`/`get_unit_act`, `read_monster_tactics`, `heal_unit`, mana API) |
@@ -142,8 +142,8 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
 | `src/server/spell_world.hpp` | 187 | Composite key `uint64_t (dwType, dwUnitId)`, per-player sound callback, Act-scoped `actNo`/`lastActNo`, `is_protected_from_rain`, `has_boostable_shield`, `absorb_damage_with_mana`, `clear_player_speed_tracking`, `UnitMagickaState`, `WorldObject`, and world API |
 | `src/server/spell_world.cpp` | 1190 | Multiplayer unit statuses strictly keyed by `uint64_t` `(dwType, dwUnitId)`, int64-safe damage interception, per-`playerId` Mana Shield and Overcharge shield boost, Act filtering and spatial culling, incoming mob→player statuses, `Nullify`, tick-aware `prune_stale_unit_states` |
 | `src/server/spell_executor.hpp` | 12 | Server executor entry points (`on_tick`, `on_reset`) |
-| `src/server/spell_executor.cpp` | 6782 | Server-authoritative multiplayer execution (1–8 players: `g_players`, `ActiveCasterScope`, per-Act weather, comprehensive town co-op FF protection across damage/knockback/Vortex/Grease and true-owner attribution, native `Room1->Coll` barrier collision, safe `on_reset`, all forms/mob tactics/Overcharge/cooldowns/14 Magicks) + targeted S2C broadcasts |
-| `src/tests/test_core.cpp` | 1827 | Native unit tests for `magicka_core`, `upgrades`, `monster_tactics`, `net_protocol`, `barrier_collision`, `ground_fire_sprites`, `enemy_stone_sprites`, and security/regression cases (156 cases, ASan+UBSan clean, no Windows/D2 dependencies) |
+| `src/server/spell_executor.cpp` | 6786 | Server-authoritative multiplayer execution (1–8 players: `g_players`, `ActiveCasterScope`, per-Act weather, comprehensive town co-op FF protection across damage/knockback/Vortex/Grease and true-owner attribution, native `Room1->Coll` barrier collision, safe `on_reset`, all forms/mob tactics/Overcharge/cooldowns/14 Magicks) + targeted S2C broadcasts |
+| `src/tests/test_core.cpp` | 1876 | Native unit tests for `magicka_core`, `upgrades`, `monster_tactics`, `net_protocol`, `barrier_collision`, `ground_fire_sprites`, `enemy_stone_sprites`, and security/regression cases (157 cases, ASan+UBSan clean, no Windows/D2 dependencies) |
 
 ## Tools Map (`tools/`)
 
@@ -153,7 +153,7 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
 | `tools/build_enemy_stone_vfx.py` | 835 | Headless Blender Cycles render of 24 modular 3D granite pieces (4 tiers `S/M/L/XL` × plinth/cracked plinth/flank shields/shoulder shards) using Magicka 1 textures (`rock01_0`/`rock_0`), auto-crop with exact pivots, packs `vfx_enemy_stone.dc6`, generates `src/shared/enemy_stone_sprites.hpp`, and composite `--preview` |
 | `tools/build_ground_fire_vfx.py` | 422 | Bit-exact decoding of original Blizzard DCC (`groundFireSmall`/`Medium`/`Big.dcc` == `FX`/`FY`/`FZ` from Act 1 burning houses) with bounds validation and lossless palette-index packing (`0..173`) into `vfx_ground_fire.dc6` + `src/shared/ground_fire_sprites.hpp` |
 | `tools/build_haste_vfx.py` | 390 | Decodes wizard `SOTRLITRNHTH.DCC` into 3 additive tiers (384 silhouettes, scale `0.90`, clean neutral palette) + 4 frames of compact `84×84` radial cast flash with Bayer dithering (`vfx_haste.dc6`, `src/shared/haste_sprites.hpp`) |
-| `tools/build_magicka_vfx.py` | 982 | Builds `vfx_beams` (240 frames: `Beams.xnb` rows, halos, `LightningBoltA/B/Fire/Cold` from `Beams.xnb` row 3)/`particles` (182 frames, incl. `LightningSourceGlow`)/`world.dc6` (60 frames) and `src/shared/vfx_sprites.hpp` |
+| `tools/build_magicka_vfx.py` | 1128 | Builds `vfx_beams` (240 frames: `Beams.xnb` rows, halos, `LightningBoltA/B/Fire/Cold` from `Beams.xnb` row 3)/`particles` (218 frames, incl. `LightningSourceGlow`, `PushDust*`, `PushAirGust`, `PushWindCone`)/`world.dc6` (60 frames, incl. 8 expanding `PushRing` shockwaves) and `src/shared/vfx_sprites.hpp` |
 | `tools/build_grimoire_ui.py` | 319 | Builds `grimoire_back.dc6` and 102 `grimoire_icons.dc6` from vanilla MPQ DC6 and `elements.dc6` (with DC6 bounds checks) |
 | `tools/vfx_dc6_lib.py` | 282 | Fast cross-Act palette quantization (`1..224`), DC6 packing, and validated XNB decoding for the VFX pipeline |
 | `tools/patch_d2_tables.py` | 1061 | Idempotent patching of `Missiles.txt` (`ClientSend=1`, ID 685–703), `Sounds.txt` (`Group Size`, `kSfxIceProjectile`), `CharStats.txt`, `States.txt` (`magicka_stone_armor=185`, `colorshift=73`), `MonStats.txt` (vulnerability/resistance archetypes and `85%` Hell immunity cap) and generation of `magicka_assets.hpp` + `monster_flags.hpp` |

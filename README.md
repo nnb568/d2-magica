@@ -24,7 +24,7 @@
 > Design and engineering documentation is available in [`docs/`](docs/) — see [Documentation](#documentation).
 
 > [!NOTE]
-> **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 156 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
+> **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 157 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
 
 ## Gameplay & Screenshots
 
@@ -170,7 +170,7 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/ming
 cmake --build build -j"$(nproc)"
 ```
 
-**2. Run the native unit tests (156 tests, no Wine or D2 required):**
+**2. Run the native unit tests (157 tests, no Wine or D2 required):**
 
 ```bash
 g++ -std=c++17 -O2 -Isrc \
@@ -188,10 +188,10 @@ g++ -std=c++17 -O2 -Isrc \
 Compiled mod assets (`assets_d2/data/`) are intentionally excluded from Git history. To run the release packager, first populate `assets_d2/data/` either from an existing release ZIP or by running the asset pipeline scripts in `tools/` against legally owned copies of Diablo II 1.13c and Magicka 1:
 
 ```bash
-scripts/package_release.sh --version v0.1.1
+scripts/package_release.sh --version v0.1.2
 ```
 
-This runs the unit tests, builds `build/MagickaMod.dll`, and creates `dist/d2-magica-v0.1.1.zip` along with its `.sha256` checksum.
+This runs the unit tests, builds `build/MagickaMod.dll`, and creates `dist/d2-magica-v0.1.2.zip` along with its `.sha256` checksum.
 
 ## Documentation & Contributing
 

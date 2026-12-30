@@ -2,13 +2,11 @@
 
 ![Diablo II: Magicka Banner](docs/media/banner.jpg)
 
-<img src="docs/media/logo.png" width="88" alt="Diablo II: Magicka logo">
-
 # Diablo II: Magicka
 
 **Magicka 1's spellcasting combat system ported to Diablo II: Lord of Destruction 1.13c.**
 
-[![CI](https://github.com/nnb568/d2-magica/actions/workflows/ci.yml/badge.svg)](https://github.com/nnb568/d2-magica/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/nnb568/d2-magica/ci.yml?branch=main&label=CI&style=flat-square)](https://github.com/nnb568/d2-magica/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/nnb568/d2-magica?include_prereleases&label=Release&color=b8860b&style=flat-square)](https://github.com/nnb568/d2-magica/releases)
 ![Diablo II LoD 1.13c](https://img.shields.io/badge/Diablo%20II-LoD%201.13c-8b0000?style=flat-square)
 ![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20(Wine)-2b5b84?style=flat-square)
@@ -26,7 +24,7 @@
 > Design and engineering documentation is available in [`docs/`](docs/) — see [Documentation](#documentation).
 
 > [!NOTE]
-> **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 151 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
+> **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 156 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
 
 ## Features
 
@@ -35,7 +33,7 @@
 - **14 Playable Magicks** — Cast with `Space` + mouse wheel. Includes a native Grimoire upgrade UI (`T`/`K`) with three tabs: Skills, Magicks, and Arcanum. Supports Overcharge (`V`), Mana Shield, and per-character sidecar saves.
 - **Elemental Statuses & Tactical Monsters** — Wet, Cold, Frozen (with 3D crystal visuals), Burning (D2 fire sprites on burning Grease), Poisoned, and Greased. Monsters react tactically: Undead invert Life/Arcane, Elites use wards, and enemies display a 4-tier granite Stone Bastion (S/M/L/XL).
 - **Native 1–8 Player Multiplayer** — TCP/IP and LAN play over D2Net packets with no extra ports, compatible with PlugY 14.03, and with town Friendly Fire protection.
-- **Custom Assets** — Original Magicka Wizard sprites, VFX atlases, and sounds. D2GL compatible.
+- **Custom Assets** — Converted Magicka Wizard sprites, VFX atlases, and sound effects. D2GL compatible.
 
 ## Controls
 
@@ -62,22 +60,25 @@
 
 ## Installation
 
+**Prerequisite:** Make sure you have **Diablo II: LoD 1.13c** with [**PlugY 14.03**](https://github.com/haxifix/PlugY/releases) installed in your game directory (the installer checks for `PlugY.exe` / `PlugY.ini` and guides you if it is missing).
+
 Download the latest `d2-magica-vX.Y.Z.zip` from the [**Releases** page](https://github.com/nnb568/d2-magica/releases/latest).
 
 The archive includes installer scripts and supports two installation modes:
 
-- **Copy mode (default, recommended)** — installs the mod into a separate game copy, leaving your base Diablo II installation untouched.
-- **In-Place mode** — installs directly into your existing Diablo II folder with an automatic backup and an uninstall script to restore the original state.
+- **Copy mode (default, recommended)** — installs the mod into a separate game copy, leaving your base Diablo II installation untouched. Re-running over an existing copy updates the mod while preserving your user configs and saves.
+- **In-Place mode** — installs directly into your existing Diablo II folder with an automatic backup (`.magicka_backup`) and an uninstall script (`Uninstall_Magicka.bat` / `uninstall_magicka.sh`) to restore the original state.
 
 ### Windows
 
-Extract the ZIP and double-click `Install.bat`.
+Extract the ZIP, open the extracted `d2-magica-vX.Y.Z` folder, and double-click `Install.bat`.
 
 ### Linux / Wine / Steam Deck
 
-Extract the ZIP and run:
+Extract the ZIP, enter the extracted directory, and run the installer:
 
 ```bash
+cd d2-magica-vX.Y.Z
 ./install.sh --game-dir "/path/to/Diablo II"
 ```
 
@@ -102,7 +103,7 @@ Right-click `D2Client.dll` → **Properties** → **Details** → File version s
 <details>
 <summary><b>Spells or patched tables did not load</b></summary>
 
-Make sure `-direct -txt` is present on the PlugY launch line in `PlugY.ini`, and delete any stale `data/global/excel/*.bin` cache files so the patched Excel tables are regenerated.
+Make sure `Param=-direct -txt` is present under `[LAUNCHING]` in `PlugY.ini` (and `DllToLoad=MagickaMod.dll` under `[GENERAL]`), and delete any stale `data/global/excel/*.bin` cache files so the patched Excel tables are regenerated.
 </details>
 
 <details>
@@ -120,21 +121,23 @@ In `save/<CharName>.magicka.json`, next to the character's `.d2s` file.
 <details>
 <summary><b>The game crashes or the mod does not initialize</b></summary>
 
-Check `magicka_mod.log` next to `Game.exe` / `PlugY.exe` for hook and asset errors, and attach it to a [bug report](../../issues/new).
+Check `magicka_mod.log` next to `Game.exe` / `PlugY.exe` for hook and asset errors, and attach it to a [bug report](https://github.com/nnb568/d2-magica/issues/new/choose).
 </details>
 
 ## Building from Source
 
-Requires MinGW-w64 32-bit (`g++-mingw-w64-i686`), CMake, and Make on Linux (or use MSYS2/MinGW on Windows).
+Requires MinGW-w64 32-bit (`g++-mingw-w64-i686`), CMake, and Make on Linux (or MSYS2/MinGW on Windows).
 
-**1. Cross-compile the 32-bit DLL:**
+Steps **1** and **2** work directly from a fresh `git clone` and produce `build/MagickaMod.dll`, which you can drop straight into an already installed release directory to test code changes.
+
+**1. Cross-compile the 32-bit Release DLL:**
 
 ```bash
-cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw32-toolchain.cmake
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/mingw32-toolchain.cmake
 cmake --build build -j"$(nproc)"
 ```
 
-**2. Run the native unit tests (151 tests, no Wine or D2 required):**
+**2. Run the native unit tests (156 tests, no Wine or D2 required):**
 
 ```bash
 g++ -std=c++17 -O2 -Isrc \
@@ -147,15 +150,17 @@ g++ -std=c++17 -O2 -Isrc \
 /tmp/d2_magicka_test_core
 ```
 
-**3. Package a release archive:**
+**3. Package a full standalone release archive (requires local assets):**
+
+Compiled mod assets (`assets_d2/data/`) are intentionally excluded from Git history. To run the release packager, first populate `assets_d2/data/` either from an existing release ZIP or by running the asset pipeline scripts in `tools/` against legally owned copies of Diablo II 1.13c and Magicka 1:
 
 ```bash
-scripts/package_release.sh --version v0.1.0
+scripts/package_release.sh --version v0.1.1
 ```
 
-This builds `build/MagickaMod.dll`, runs the tests, and creates `dist/d2-magica-v0.1.0.zip` along with its `.sha256` checksum.
+This runs the unit tests, builds `build/MagickaMod.dll`, and creates `dist/d2-magica-v0.1.1.zip` along with its `.sha256` checksum.
 
-## Documentation
+## Documentation & Contributing
 
 Design and engineering docs live in [`docs/`](docs/) and [`offsets/`](offsets/):
 
@@ -164,13 +169,23 @@ Design and engineering docs live in [`docs/`](docs/) and [`offsets/`](offsets/):
 - [`docs/CODE_INDEX.md`](docs/CODE_INDEX.md) — section and function index with line numbers for large C++ files
 - [`docs/spec/`](docs/spec/) — detailed element, spell, status, Magick, VFX, and progression specs
 - [`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md) — verified Diablo II 1.13c offsets, ordinals, and structure layouts
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — build, test, and pull request guidelines
+- [`SECURITY.md`](SECURITY.md) — reporting security issues
+
+## Credits & Acknowledgments
+
+- **Diablo II Modding Community / Phrozen Keep** — decades of 1.13c reverse-engineering documentation and classic reference headers (`offsets/D2Ptrs.h` / `offsets/D2Structs.h`, including offset macros adapted from `lord2800`).
+- [**PlugY**](https://github.com/haxifix/PlugY) (Yohann / haxifix) — DLL loading and QoL foundation for 1.13c.
+- [**D2GL**](https://github.com/bayaraa/d2gl) (bayaraa) — modern OpenGL renderer for Diablo II.
 
 ## Legal / Fan-Mod Disclaimer
 
-This is a non-commercial fan project. No Diablo II base game files are distributed in this repository. A legally owned copy of Diablo II: Lord of Destruction 1.13c is required to run the mod.
+This is a non-commercial fan project. No Diablo II executables, MPQ archives, or standalone game installations are distributed in this repository or its releases — a legally owned copy of **Diablo II: Lord of Destruction 1.13c** is required to run the mod.
+
+The Git repository contains only C++ source code, build/asset tooling, and documentation; release packages contain the compiled mod DLL, patched mod data tables, and converted fan-mod assets.
 
 Diablo II is a trademark of Blizzard Entertainment. Magicka is a trademark of Paradox Interactive / Arrowhead Game Studios. All original game assets and trademarks remain the property of their respective owners.
 
 ## License
 
-The C++ source code, build scripts, and tooling in this repository are licensed under the [MIT License](LICENSE).
+The C++ source code, build scripts, and tooling authored in this repository are licensed under the [MIT License](LICENSE).

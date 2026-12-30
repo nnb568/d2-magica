@@ -18,9 +18,14 @@ tools/unxwb/
 offsets/ref/
 .commandcode/
 
-# Runtime logs & Python caches
+# Runtime logs, editor & OS caches
 *.log
 *.bin
 __pycache__/
 *.pyc
 .DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/

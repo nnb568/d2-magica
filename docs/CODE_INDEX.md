@@ -1,7 +1,7 @@
 # Code Index (`d2-magica`)
 
 Index of key sections and functions with line numbers for large C++ files (>300 lines).
-Use this file for targeted `read_file` / `ds-worker` lookups instead of reading entire files.
+Use this file for targeted section lookups instead of reading entire large source files.
 
 ## Grimoire Asset Generator
 

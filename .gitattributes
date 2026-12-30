@@ -1,0 +1,27 @@
+# Default text auto-detection
+* text=auto
+
+# Unix shell, Python, CI, CMake, and Markdown always LF
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.cmake text eol=lf
+CMakeLists.txt text eol=lf
+
+# Windows batch and PowerShell scripts always CRLF
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.dc6 binary
+*.dcc binary
+*.cof binary
+*.d2 binary
+*.wav binary
+*.dll binary
+*.zip binary

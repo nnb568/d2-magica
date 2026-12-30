@@ -2,6 +2,18 @@
 
 Concise record of completed work and remaining gaps; does not replace `docs/magicka_spec.md`.
 
+## GitHub Release-Readiness, CI & Repository Hygiene
+
+- **License, docs & community files (`LICENSE`, `README.md`, `installer/README.txt`, `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md`, `docs/CODE_INDEX.md`):**
+  - Restored pure canonical MIT text in `LICENSE` so GitHub Licensee detects `MIT` instead of `NOASSERTION`.
+  - Updated `README.md`: removed redundant hero logo below the banner, unified all badges to `flat-square`, fixed test count (`151` → `156`), replaced relative `../../issues/new` link with explicit `/issues/new/choose`, clarified PlugY prerequisite, `cd d2-magica-vX.Y.Z` step, `PlugY.ini` `[LAUNCHING]` `Param=-direct -txt`, gitignored `assets_d2/data/` requirement for `package_release.sh`, legal disclaimer wording, and added `Credits & Acknowledgments`.
+  - Synced `installer/README.txt` (`Arcana` → `Arcanum`, added `Shift + Right Mouse Button` Area cast and mouse-wheel Magick cycling, updated Uninstall and Disclaimer).
+  - Removed machine-specific paths and local tool mentions from `AGENTS.md`, `docs/CODE_INDEX.md`, and `docs/CHANGELOG_STATE.md`.
+- **Build, packaging, CI & templates (`CMakeLists.txt`, `scripts/package_release.sh`, `.github/workflows/ci.yml`, `.gitattributes`, `.gitignore`, `.github/`):**
+  - Added `$<$<CONFIG:Release>:-Wl,-s>` in `CMakeLists.txt` to strip static MinGW CRT DWARF debug sections from Release `MagickaMod.dll` (preserving `_Init@0` / `_Release@0` exports) and excluded `sound_manifest.json` from staged release ZIPs.
+  - Hardened `.github/workflows/ci.yml` (`main`-only push + `workflow_dispatch`, `concurrency`, ASan+UBSan `test_core` pass, PE export & no-DWARF checks, `py_compile`, `retention-days: 14`).
+  - Added `.gitattributes`, `.github/ISSUE_TEMPLATE/{config.yml,feature_request.md}`, `.github/PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`, and `SECURITY.md`.
+
 ## Full Security, Concurrency, Gameplay & Tooling Audit Remediation (60 Findings)
 
 - **Network authority, protocol & persistence (`src/shared/cast_bridge.hpp`, `src/shared/net_protocol.cpp`, `src/shared/net_transport.{hpp,cpp}`, `src/server/upgrade_store.cpp`, `src/core/upgrades.cpp`):**
@@ -59,7 +71,7 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 - **Client rendering (`src/client/vfx_sprites_atlas.{hpp,cpp}`, `src/client/vfx_renderer.cpp`):**
   - Added 9th DC6 atlas slot (`kGroundFireSlot`, auto-freed in `atlas::unload`) and `draw_ground_fire_frame` with exact ground-pivot anchoring and additive blending `draw_mode=3` (matching D2 `Trans=1`).
   - `draw_burning_grease_fire` renders a cluster of 7 hearths across the oil puddle (`Big` in center, `Medium` in middle ring, `Small` at perimeter; 9 hearths when `radius >= 5.0`), Y-sorted with deterministic jitter, radial outward ignition (frames `0..9`), asynchronous seamless burning loop (frames `10..35` at ~23–27 FPS with no desync jumps), and smooth fade-out during the final `~400 ms`.
-- **Verification:** `test_core` expanded to **150/150** (testing `ground_fire_sprites`, 30-bit `GreasePuddle` round-trip in `S2C_WorldSnapshot`, and `CastBridge` timestamps), `MagickaMod.dll` built cleanly and deployed along with `vfx_ground_fire.dc6` to `game/` and `~/games/Diablo II - Magicka` via `./install.sh`.
+- **Verification:** `test_core` expanded to **150/150** (testing `ground_fire_sprites`, 30-bit `GreasePuddle` round-trip in `S2C_WorldSnapshot`, and `CastBridge` timestamps), `MagickaMod.dll` built cleanly and deployed along with `vfx_ground_fire.dc6` to `game/` and the standalone build via `./install.sh`.
 
 ## Tuning `Haste` VFX Intensity and Scale
 
@@ -94,11 +106,11 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
   - Native D2 pathfinding smoothly halts and routes players and mobs around shields/walls with no teleports or rubberbanding; server `enforce_shield_barrier_on_player`/`enforce_wall_barrier_on_player` now act strictly as a gentle safety net when a barrier spawns on top of a unit or under high-ping crossings (searching for nearest open tile via `find_open_radial_point` + `teleport_unit_exact` + `S2C 0x15`, without fire-blast spam), and `Elements::Shield` in `element_burst_for` maps to `kSparklesBase`.
 - **Tests and build:** added 3 tests to `src/tests/test_core.cpp` (8-connected BFS airtightness test for `ShieldSphere`, `ShieldDisc`/`StoneWall` symmetry/geometry, wall-bit preservation and `pendingClear` in `BarrierCollisionTracker` — **149/149** with `-Wall -Wextra`), 32-bit `MagickaMod.dll` built cleanly with zero warnings and deployed via `./install.sh`.
 
-## Standalone Clean Game Build (`~/games/Diablo II - Magicka`) and Auto-Update via `./install.sh`
+## Standalone Clean Game Build and Auto-Update via `./install.sh`
 
 - **Updated installer (`install.sh`):**
   - Automatically rebuilds `build/MagickaMod.dll` via `cmake` if the DLL is missing or `src/` / `CMakeLists.txt` changed (`--no-build` flag to skip).
-  - Updates the dev copy `game/` and creates/updates the clean game directory `~/games/Diablo II - Magicka` (overridable via `--release-dir` / `D2_MAGICKA_RELEASE_DIR`, skippable with `--dev-only`).
+  - Updates the dev copy `game/` and creates/updates the standalone clean game directory (configurable via `--release-dir` / `D2_MAGICKA_RELEASE_DIR`, skippable with `--dev-only`).
   - Copies only vanilla D2 1.13c runtime files, PlugY 14.03, D2GL/D2FPS/SGD2FreeRes (via `cp --reflink=auto`), `MagickaMod.dll`, and mod `data/` (clearing `data/global/excel/*.bin`), excluding dev logs, crash dumps, and installers.
   - One-time initialization of user configs (`d2gl.ini`, `d2fps.ini`, `SGD2FreeResolution.json`, `default.key`, `PlugY.ini` with `Param=-3dfx -direct -txt`, `DllToLoad=MagickaMod.dll`, `ActiveSavePathChange=1`, `SavePath=save\`) and local `wineprefix/` (patching `user.reg` paths); subsequent runs never overwrite user configs or `wineprefix/`.
   - Two-way `save/` synchronization (`rsync -au` without `--delete`) between dev copy and standalone build (both remain plain directories portable to Windows).

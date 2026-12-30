@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions, setup help & general discussion
+    url: https://github.com/nnb568/d2-magica/discussions
+    about: Ask installation, renderer compatibility, or gameplay questions in GitHub Discussions.

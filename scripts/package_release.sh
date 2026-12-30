@@ -182,6 +182,7 @@ for t in "${EXCEL_TABLES[@]}"; do
 done
 cp -a "$ASSETS/missiles/magicka" "$STAGE/data/global/missiles/magicka"
 cp -a "$ASSETS/sfx/magicka" "$STAGE/data/global/sfx/magicka"
+rm -f "$STAGE/data/global/sfx/magicka/sound_manifest.json"
 cp -a "$ASSETS/ui/magicka" "$STAGE/data/global/ui/magicka"
 
 cp -f "$ROOT/installer/Install.bat" "$STAGE/Install.bat"

@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-This license covers the C++ source code, build scripts, and tooling in this
-repository. Diablo II: Lord of Destruction is a trademark of Blizzard
-Entertainment and Magicka is a trademark of Paradox Interactive / Arrowhead
-Game Studios; no base game assets are distributed with this project.

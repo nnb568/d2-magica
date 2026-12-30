@@ -53,4 +53,5 @@ target_link_options(MagickaMod PRIVATE
     -static-libgcc
     -static-libstdc++
     -Wl,--enable-stdcall-fixup
+    $<$<CONFIG:Release>:-Wl,-s>
 )

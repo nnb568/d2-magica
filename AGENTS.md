@@ -3,9 +3,9 @@
 C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`) implementing the combat system, status effects, Magicks, and original assets of Magicka 1.
 
 ## Key Paths and Assets
-- `game/` — symlink to the dev copy of D2 1.13c + PlugY 14.03 (`~/games/Diablo II`, mind exact casing of `Patch_D2.mpq`).
-- `~/games/Diablo II - Magicka` — clean standalone playable game build (Linux Wine + Windows portable), automatically created and updated via `./install.sh` (no dev logs, dumps, or sources; `cp --reflink=auto` on Btrfs; two-way `save/` sync).
-- `scripts/` — launchers (`play.sh` with automatic `~/.local/share/applications/d2-magica.desktop` installation on first run, and `Play.bat` for Windows) and GitHub Releases packager (`package_release.sh` → `dist/d2-magica-<ver>.zip`) + icon `assets_d2/icon.png`.
+- `game/` — symlink to a local dev copy of D2 1.13c + PlugY 14.03 (mind exact casing of `Patch_D2.mpq`).
+- Standalone playable game build — clean portable D2 1.13c + mod directory (Linux Wine + Windows portable), created and updated via `./install.sh` (configurable via `--release-dir <path>` or `D2_MAGICKA_RELEASE_DIR`; no dev logs, dumps, or sources; `cp --reflink=auto` on Btrfs; two-way `save/` sync).
+- `scripts/` — launchers (`play.sh` with optional Linux `.desktop` entry installation on first run, and `Play.bat` for Windows) and GitHub Releases packager (`package_release.sh` → `dist/d2-magica-<ver>.zip`) + icon `assets_d2/icon.png`.
 - `installer/` — universal user installers for the release ZIP (`Install.bat` + `install.ps1` for Windows, `install.sh` for Linux/Wine/Steam Deck, `README.txt`) with D2 1.13c verification, `copy` mode (default), and `in-place` mode (with backup and uninstaller).
 - `dist/` — built release archives for GitHub Releases (`d2-magica-<ver>.zip` + `.sha256`, in `.gitignore`).
 - `game/magicka_mod.log` — runtime DLL log when running under Wine (hook errors, DC6 loading, spell casts).
@@ -44,31 +44,31 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
   ```bash
   g++ -std=c++17 -O2 -Isrc src/core/magicka_core.cpp src/core/upgrades.cpp src/core/monster_tactics.cpp src/shared/net_protocol.cpp src/tests/test_core.cpp -o /tmp/d2_magicka_test_core && /tmp/d2_magicka_test_core && rm -f /tmp/d2_magicka_test_core
   ```
-- **Deploy DLL, assets, and clean standalone game build (`~/games/Diablo II - Magicka`) — auto-builds DLL when `src/` changes, syncs `game/` and clean copy, clears Excel `.bin` caches, two-way `save/` sync, never overwrites `PlugY.ini` or user configs:**
+- **Deploy DLL, assets, and clean standalone game build — auto-builds DLL when `src/` changes, syncs `game/` and standalone copy, clears Excel `.bin` caches, two-way `save/` sync, never overwrites `PlugY.ini` or user configs:**
   ```bash
   ./install.sh --dry-run
   ./install.sh                   # options: --no-build, --dev-only, --release-dir <path>
   ```
 - **Launch clean build (Linux Wine, installs desktop entry on first run; on Windows — `Play.bat` or `PlugY.exe`):**
   ```bash
-  "$HOME/games/Diablo II - Magicka/play.sh"
+  "<standalone-dir>/play.sh"
   ```
-- **Launch dev copy under Wine:**
+- **Launch dev copy under Wine (from repo root):**
   ```bash
-  cd ~/Projects/d2-magica/game && WINEPREFIX=~/Projects/d2-magica/wineprefix wine PlugY.exe -w -direct -txt
+  (cd game && WINEPREFIX="$PWD/../wineprefix" wine PlugY.exe -w -direct -txt)
   ```
-- **Build release ZIP for GitHub Releases (tests + DLL + mod-only files and 5 patched Excel tables + universal installers, without vanilla D2 files):**
+- **Build release ZIP for GitHub Releases (tests + DLL + mod-only files and 5 patched Excel tables + universal installers, without vanilla D2 executables/MPQs):**
   ```bash
-  ./scripts/package_release.sh --version v0.1.0
+  ./scripts/package_release.sh --version v0.1.1
   ```
 - **Rebuild VFX atlases (when sprites change):**
   ```bash
   python3 tools/build_magicka_vfx.py
   ```
 
-## `--check` Rules for `ds-worker`
-- Only fast non-interactive smoke checks (compilation `cmake --build build`, `test_core`, 1–3 test files/frames, `wc -l` verification).
-- **Never** run a full `ffmpeg` batch, multi-frame Blender render, or Wine launch inside `--check`.
+## Automated Smoke Check Guidelines
+- Keep automated verification checks fast and non-interactive (compilation `cmake --build build`, `test_core`, 1–3 test files/frames, `wc -l` verification).
+- **Never** run a full `ffmpeg` batch, multi-frame Blender render, or Wine launch inside automated smoke checks.
 
 ## Rules for Offsets and D2 Hooks
 - Always verify any new RVA/calling conventions (including `__fastcall`/`__usercall` wrappers) against `offsets/d2_113c_verified.md` and `src/d2/d2_113c.hpp` first.

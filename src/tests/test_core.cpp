@@ -11,6 +11,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <queue>
 #include <stdexcept>
 #include <string>
@@ -1577,6 +1578,233 @@ void RegisterTests() {
                 CHECK(enemy_stone_sprites::kPieces[t][enemy_stone_sprites::kPiecePlateLeft].height >
                       enemy_stone_sprites::kPieces[t - 1][enemy_stone_sprites::kPiecePlateLeft].height);
             }
+        }
+    });
+
+    AddTest("net: C2S CastCommand ignores forged client SpellBlueprint", [] {
+        shared::CastCommand cmd{};
+        cmd.kind = shared::CommandKind::CastSpell;
+        cmd.queueSlots = {Elements::Shield, Elements::Fire};
+        cmd.queueCount = 2;
+        cmd.spell.castType = CastType::Force;
+        cmd.spell.charge = 5.0f;
+        cmd.spell.hitPoints = 999999.0f;
+        cmd.spell.ttl = 9999.0f;
+        cmd.spell.mineCount = 255;
+        cmd.spell.hitsAllies = false;
+        cmd.spell.damageByElement[3] = 1e6f;
+
+        net::Packet pkt = net::encode_c2s_cast_command(cmd);
+        net::PacketHeader hdr{};
+        CHECK(net::parse_envelope(pkt.data(), pkt.size(), net::kD2OpcodeC2S, hdr));
+        shared::CastCommand out{};
+        CHECK(net::decode_c2s_cast_command(hdr.body, hdr.bodyLen, out));
+        CHECK(out.spell.shieldSubtype == ShieldSubtype::Storm);
+        CHECK(out.spell.hitsAllies == true);
+        CHECK(Near(out.spell.hitPoints, 200.0f));
+        CHECK(Near(out.spell.ttl, balance::StormLifetime));
+        CHECK(Near(out.spell.charge, 1.0f));
+        CHECK(Near(out.spell.damageByElement[3], 225.0f));
+
+        const std::ptrdiff_t bodyOff = hdr.body - pkt.data();
+        pkt[static_cast<std::size_t>(bodyOff) + 18u] = 6u;
+        net::PacketHeader badHdr{};
+        CHECK(net::parse_envelope(pkt.data(), pkt.size(), net::kD2OpcodeC2S, badHdr));
+        shared::CastCommand bad{};
+        CHECK(!net::decode_c2s_cast_command(badHdr.body, badHdr.bodyLen, bad));
+    });
+
+    AddTest("upgrades: deep JSON nesting and rank clamping", [] {
+        std::string deep = "{\"e\":[0,0,0,0,0,0,0,0],\"f\":[0,0,0,0,0,0],"
+                           "\"p\":[0,0,0,0,0,0],\"m\":0,\"x\":";
+        deep.append(200u, '[');
+        deep.append(200u, ']');
+        deep += "}";
+        UpgradeProfile parsed{};
+        CHECK(!DeserializeUpgradeProfile(deep, parsed));
+
+        UpgradeProfile extreme{};
+        extreme.elementRanks.fill(255);
+        extreme.formRanks.fill(255);
+        extreme.passiveRanks.fill(255);
+        extreme.unlockedMagicksMask = ~std::uint64_t{0};
+        const std::uint64_t validMask =
+            (std::uint64_t{1} << kMagickCount) - 1u;
+        const std::string expected =
+            "{\"e\":[10,10,10,10,10,10,10,10],\"f\":[10,10,10,10,10,10],"
+            "\"p\":[5,5,5,5,5,5],\"m\":" + std::to_string(validMask) + "}";
+        CHECK(SerializeUpgradeProfile(extreme) == expected);
+
+        shared::UpgradeSnapshot snap{};
+        snap.loaded = true;
+        snap.profile = extreme;
+        bool saveReq = false;
+        net::Packet pkt = net::encode_s2c_upgrade_state(snap, false);
+        net::PacketHeader hdr{};
+        CHECK(net::parse_envelope(pkt.data(), pkt.size(), net::kD2OpcodeS2C, hdr));
+        shared::UpgradeSnapshot out{};
+        CHECK(net::decode_s2c_upgrade_state(hdr.body, hdr.bodyLen, out, saveReq));
+        for (std::uint8_t r : out.profile.elementRanks) CHECK(r == kMaxElementRank);
+        for (std::uint8_t r : out.profile.formRanks) CHECK(r == kMaxFormRank);
+        for (std::uint8_t r : out.profile.passiveRanks) CHECK(r == kMaxPassiveRank);
+        CHECK(out.profile.unlockedMagicksMask == validMask);
+    });
+
+    AddTest("net: sound bounds, huge float saturation, wrap-safe offsets, and multipart caps", [] {
+        std::vector<shared::SoundEvent> sounds = {
+            {0, true}, {-5, false}, {4951, true}, {32767, false}, {4944, true}};
+        net::Packet spkt = net::encode_s2c_sounds(sounds);
+        net::PacketHeader shdr{};
+        CHECK(net::parse_envelope(spkt.data(), spkt.size(), net::kD2OpcodeS2C, shdr));
+        std::vector<shared::SoundEvent> soundOut;
+        CHECK(net::decode_s2c_sounds(shdr.body, shdr.bodyLen, soundOut));
+        CHECK(soundOut.size() == 1u);
+        CHECK(soundOut[0].soundId == 4944 && soundOut[0].attachToPlayer);
+
+        shared::PlayerHudSnapshot hud{};
+        hud.shieldHp = 1e12f;
+        net::Packet hpkt = net::encode_s2c_hud_state(hud, 1000u);
+        net::PacketHeader hhdr{};
+        CHECK(net::parse_envelope(hpkt.data(), hpkt.size(), net::kD2OpcodeS2C, hhdr));
+        shared::PlayerHudSnapshot hout{};
+        CHECK(net::decode_s2c_hud_state(hhdr.body, hhdr.bodyLen, 1000u, hout));
+        CHECK(hout.shieldHp > 600.0f);
+
+        const std::uint32_t serverNow = 1000u;
+        const std::uint32_t clientNow = 0x7FFFFFFEu;
+        shared::LightningArcVisual arc{};
+        arc.startTickMs = serverNow + 500u;
+        arc.expiresTickMs = arc.startTickMs + 300u;
+        const auto arcPkts = net::encode_s2c_arc_events({arc}, serverNow);
+        CHECK(arcPkts.size() == 1u);
+        net::PacketHeader ahdr{};
+        CHECK(net::parse_envelope(arcPkts[0].data(), arcPkts[0].size(),
+                                  net::kD2OpcodeS2C, ahdr));
+        std::vector<shared::LightningArcVisual> arcOut;
+        CHECK(net::decode_s2c_arc_events(ahdr.body, ahdr.bodyLen, clientNow, arcOut));
+        CHECK(arcOut.size() == 1u);
+        CHECK(arcOut[0].startTickMs == clientNow + 500u);
+        CHECK(arcOut[0].expiresTickMs == clientNow + 800u);
+
+        shared::CastEffectVisual fx{};
+        fx.startTickMs = serverNow + 400u;
+        fx.expiresTickMs = fx.startTickMs + 200u;
+        const auto fxPkts = net::encode_s2c_cast_effect_events({fx}, serverNow);
+        CHECK(fxPkts.size() == 1u);
+        net::PacketHeader fhdr{};
+        CHECK(net::parse_envelope(fxPkts[0].data(), fxPkts[0].size(),
+                                  net::kD2OpcodeS2C, fhdr));
+        std::vector<shared::CastEffectVisual> fxOut;
+        CHECK(net::decode_s2c_cast_effect_events(fhdr.body, fhdr.bodyLen,
+                                                 clientNow, fxOut));
+        CHECK(fxOut.size() == 1u);
+        CHECK(fxOut[0].startTickMs == clientNow + 400u);
+        CHECK(fxOut[0].expiresTickMs == clientNow + 600u);
+
+        shared::WorldObjectVisual obj{};
+        const auto wpkts = net::encode_s2c_world_snapshots({obj}, serverNow, 1u);
+        CHECK(wpkts.size() == 1u);
+        net::PacketHeader whdr{};
+        CHECK(net::parse_envelope(wpkts[0].data(), wpkts[0].size(),
+                                  net::kD2OpcodeS2C, whdr));
+        std::vector<std::uint8_t> wbody(whdr.body, whdr.body + whdr.bodyLen);
+        net::MultipartChunkHeader wch{};
+        std::vector<shared::WorldObjectVisual> wpart;
+        wbody[2] = 9u;
+        CHECK(!net::decode_s2c_world_snapshot_part(wbody.data(), wbody.size(),
+                                                   clientNow, wch, wpart));
+        wbody[2] = 1u;
+        CHECK(net::decode_s2c_world_snapshot_part(wbody.data(), wbody.size(),
+                                                  clientNow, wch, wpart));
+        CHECK(!net::decode_s2c_world_snapshot_part(wbody.data(), wbody.size() - 5u,
+                                                   clientNow, wch, wpart));
+
+        shared::UnitStatusVisual unit{};
+        const auto upkts = net::encode_s2c_unit_statuses({unit}, serverNow, 1u);
+        CHECK(upkts.size() == 1u);
+        net::PacketHeader uhdr{};
+        CHECK(net::parse_envelope(upkts[0].data(), upkts[0].size(),
+                                  net::kD2OpcodeS2C, uhdr));
+        std::vector<std::uint8_t> ubody(uhdr.body, uhdr.body + uhdr.bodyLen);
+        net::MultipartChunkHeader uch{};
+        std::vector<shared::UnitStatusVisual> upart;
+        ubody[2] = 9u;
+        CHECK(!net::decode_s2c_unit_statuses_part(ubody.data(), ubody.size(),
+                                                  clientNow, uch, upart));
+        ubody[2] = 1u;
+        CHECK(net::decode_s2c_unit_statuses_part(ubody.data(), ubody.size(),
+                                                 clientNow, uch, upart));
+        CHECK(!net::decode_s2c_unit_statuses_part(ubody.data(), ubody.size() - 5u,
+                                                  clientNow, uch, upart));
+    });
+
+    AddTest("core: Storm/Barrier elemental damage and Self Beam/Lightning status multipliers", [] {
+        CHECK(Spell({Elements::Shield, Elements::Fire}).damageByElement[3] > 0.0f);
+        CHECK(Spell({Elements::Shield, Elements::Cold}).damageByElement[2] > 0.0f);
+        CHECK(Spell({Elements::Shield, Elements::Steam}).damageByElement[9] > 0.0f);
+        CHECK(Spell({Elements::Shield, Elements::Poison}).damageByElement[10] > 0.0f);
+
+        const SpellBlueprint neutralBeam = Spell({Elements::Arcane}, CastType::Self);
+        CasterState frozen{};
+        frozen.statuses = StatusEffects::Frozen;
+        const SpellBlueprint frozenBeam =
+            Spell({Elements::Arcane}, CastType::Self, frozen);
+        CHECK(Near(frozenBeam.damageByElement[5],
+                   neutralBeam.damageByElement[5] * 3.0f));
+
+        const SpellBlueprint neutralLightning =
+            Spell({Elements::Lightning}, CastType::Self);
+        CasterState wet{};
+        wet.statuses = StatusEffects::Wet;
+        const SpellBlueprint wetLightning =
+            Spell({Elements::Lightning}, CastType::Self, wet);
+        CHECK(Near(wetLightning.damageByElement[4],
+                   neutralLightning.damageByElement[4] * 2.0f));
+    });
+
+    AddTest("bridge & barrier: StopChannel saturation + NaN/huge barrier radius", [] {
+        shared::CastBridge bridge;
+        shared::CastCommand cast{};
+        cast.kind = shared::CommandKind::CastSpell;
+        for (std::size_t i = 0; i < shared::CastBridge::kCommandCapacity; ++i) {
+            CHECK(bridge.push_cast(cast));
+        }
+        CHECK(!bridge.push_cast(cast));
+        shared::CastCommand stop{};
+        stop.kind = shared::CommandKind::StopChannel;
+        CHECK(bridge.push_cast(stop));
+        std::size_t popped = 0;
+        bool sawStop = false;
+        shared::CastCommand out{};
+        while (bridge.pop_cast(out)) {
+            ++popped;
+            if (out.kind == shared::CommandKind::StopChannel) sawStop = true;
+        }
+        CHECK(popped == shared::CastBridge::kCommandCapacity);
+        CHECK(sawStop);
+        CHECK(bridge.push_cast(stop));
+        bridge.clear_commands();
+        CHECK(!bridge.pop_cast(out));
+        CHECK(!bridge.consume_stop_channel());
+
+        shared::BarrierSpec nanSphere{};
+        nanSphere.kind = shared::WorldObjectKind::ShieldSphere;
+        nanSphere.actNo = 0u;
+        nanSphere.x = 100;
+        nanSphere.y = 100;
+        nanSphere.radius = std::numeric_limits<float>::quiet_NaN();
+        std::unordered_set<shared::BarrierTileKey, shared::BarrierTileKeyHash> nanTiles;
+        shared::rasterize_barrier_tiles(nanSphere, nanTiles);
+        CHECK(nanTiles.empty());
+
+        shared::BarrierSpec hugeSphere = nanSphere;
+        hugeSphere.radius = 1000.0f;
+        std::unordered_set<shared::BarrierTileKey, shared::BarrierTileKeyHash> hugeTiles;
+        shared::rasterize_barrier_tiles(hugeSphere, hugeTiles);
+        CHECK(!hugeTiles.empty());
+        for (const auto& tile : hugeTiles) {
+            CHECK(std::abs(tile.x - 100) <= 32);
+            CHECK(std::abs(tile.y - 100) <= 32);
         }
     });
 }

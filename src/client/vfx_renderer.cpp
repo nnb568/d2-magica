@@ -317,11 +317,20 @@ void append_text(wchar_t* dst, std::size_t capacity, const wchar_t* src) {
     dst[len] = L'\0';
 }
 
+inline bool tick_before(std::uint32_t a, std::uint32_t b) {
+    return static_cast<std::int32_t>(a - b) < 0;
+}
+
+inline bool tick_after_or_eq(std::uint32_t a, std::uint32_t b) {
+    return static_cast<std::int32_t>(a - b) >= 0;
+}
+
 void append_int(wchar_t* dst, std::size_t capacity, int value) {
     wchar_t digits[16];
     std::size_t count = 0;
-    unsigned magnitude = (value < 0) ? static_cast<unsigned>(-value)
-                                     : static_cast<unsigned>(value);
+    std::uint32_t magnitude =
+        (value < 0) ? (0u - static_cast<std::uint32_t>(value))
+                    : static_cast<std::uint32_t>(value);
     if (magnitude == 0) {
         digits[count++] = L'0';
     }
@@ -1359,11 +1368,12 @@ void draw_lightning_bolt(const d2::v113c::Modules& modules, unsigned screen_w,
                          const shared::LightningArcVisual& arc, int x1, int y1,
                          int x2, int y2, std::uint32_t now_ms) {
     const bool tick_unset = (arc.startTickMs == 0u && arc.expiresTickMs == 0u);
-    const std::uint32_t duration = (arc.expiresTickMs > arc.startTickMs)
-                                       ? (arc.expiresTickMs - arc.startTickMs)
-                                       : 250u;
+    const std::uint32_t duration =
+        tick_before(arc.startTickMs, arc.expiresTickMs)
+            ? (arc.expiresTickMs - arc.startTickMs)
+            : 250u;
     std::uint32_t elapsed = 0u;
-    if (!tick_unset && now_ms > arc.startTickMs) {
+    if (!tick_unset && tick_before(arc.startTickMs, now_ms)) {
         elapsed = now_ms - arc.startTickMs;
         if (elapsed > duration) {
             elapsed = duration;
@@ -2705,7 +2715,8 @@ void draw_cast_effects(const d2::v113c::Modules& modules, unsigned screen_w,
         shared::cast_bridge().snapshot_cast_effects();
     for (std::size_t i = 0; i < effects.size(); ++i) {
         const shared::CastEffectVisual& effect = effects[i];
-        if (now_ms < effect.startTickMs || now_ms >= effect.expiresTickMs) {
+        if (tick_before(now_ms, effect.startTickMs) ||
+            tick_after_or_eq(now_ms, effect.expiresTickMs)) {
             continue;
         }
         const std::uint32_t duration =
@@ -3794,7 +3805,7 @@ void draw_player_status_vfx(const d2::v113c::Modules& modules,
                             int px, int py,
                             const PlayerRenderPose& pose,
                             const shared::PlayerHudSnapshot& hud,
-                            std::uint32_t now_ms) {
+                            std::uint32_t now_ms, bool is_remote_ally) {
     const int feet_x = pose.valid ? pose.feetX : px;
     const int feet_y = pose.valid ? pose.feetY : (py + 12);
     const int torso_y = py - 8;
@@ -3845,7 +3856,19 @@ void draw_player_status_vfx(const d2::v113c::Modules& modules,
                              0x1337u + static_cast<std::uint32_t>(pose.dir16 >> 2),
                              now_ms, true);
 
-    if (now_ms < hud.selfCastFlashUntilMs) {
+    if (is_remote_ally && hud.hasteActive) {
+        const float pulse =
+            0.5f + 0.5f * std::sin(static_cast<float>(now_ms) * 0.012f);
+        const float ring_rx = 18.0f + 4.0f * pulse;
+        const float ring_ry = ring_rx * 0.45f;
+        draw_ellipse(modules, screen_w, screen_h, static_cast<float>(feet_x),
+                     static_cast<float>(feet_y), ring_rx, ring_ry, 0x6F, 14);
+        draw_ellipse(modules, screen_w, screen_h, static_cast<float>(feet_x),
+                     static_cast<float>(feet_y), ring_rx * 0.72f,
+                     ring_ry * 0.72f, 0x9B, 12);
+    }
+
+    if (tick_before(now_ms, hud.selfCastFlashUntilMs)) {
         if (world_loaded) {
             stamp_sprite(modules, screen_w, screen_h, atlas::Sheet::World,
                          vfx_sprites::kDiscLargeBase +
@@ -3874,7 +3897,7 @@ void draw_player_status_vfx(const d2::v113c::Modules& modules,
         }
     }
 
-    if (now_ms < hud.zapFlashUntilMs) {
+    if (tick_before(now_ms, hud.zapFlashUntilMs)) {
         if (particles_loaded) {
             stamp_sprite(modules, screen_w, screen_h, atlas::Sheet::Particles,
                          vfx_sprites::kLightningSourceGlowBase, px, torso_y);
@@ -4477,7 +4500,7 @@ void draw_world_vfx(const d2::v113c::Modules& modules, unsigned screen_w,
             remote_hud.shieldMaxHp = u.shieldHpRatio > 0.0f ? 1.0f : 0.0f;
             remote_hud.hasteActive = u.hasteActive;
             draw_player_status_vfx(modules, screen_w, screen_h, rx, ry, rpose,
-                                   remote_hud, now_ms);
+                                   remote_hud, now_ms, true);
             continue;
         }
         const MonsterRenderPose mpose =
@@ -4518,7 +4541,7 @@ void draw_world_vfx(const d2::v113c::Modules& modules, unsigned screen_w,
                      offsets.y, px, py, now_ms);
     draw_charge_swirl(modules, screen_w, screen_h, px, py, input, now_ms);
     draw_player_status_vfx(modules, screen_w, screen_h, px, py, player_pose,
-                           hud, now_ms);
+                           hud, now_ms, false);
 }
 
 void draw_magicka_hud(const d2::v113c::Modules& modules, unsigned screen_w,
@@ -4569,7 +4592,7 @@ void draw_magicka_hud(const d2::v113c::Modules& modules, unsigned screen_w,
     if (HasStatus(hud.casterState.statuses, StatusEffects::Wet)) {
         const bool rejected =
             input.wetLightningRejectMs != 0 &&
-            now_ms >= input.wetLightningRejectMs &&
+            tick_after_or_eq(now_ms, input.wetLightningRejectMs) &&
             now_ms - input.wetLightningRejectMs < 700u;
         if (rejected) {
             pills[pill_count++] = PillSpec{L"WET! NO LIGHTNING", 1, 0x0A};

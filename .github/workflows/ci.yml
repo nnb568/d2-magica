@@ -5,11 +5,16 @@ on:
     branches: [main, master]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
 
       - name: Install toolchain
         run: |
@@ -18,30 +23,31 @@ jobs:
 
       - name: Run native unit tests
         run: |
+          TEST_BIN="$RUNNER_TEMP/d2_magicka_test_core"
           g++ -std=c++17 -O2 -Isrc \
             src/core/magicka_core.cpp \
             src/core/upgrades.cpp \
             src/core/monster_tactics.cpp \
             src/shared/net_protocol.cpp \
             src/tests/test_core.cpp \
-            -o /tmp/d2_magicka_test_core
-          /tmp/d2_magicka_test_core
+            -o "$TEST_BIN"
+          "$TEST_BIN"
 
       - name: Cross-build MagickaMod.dll
         run: |
-          cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw32-toolchain.cmake
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/mingw32-toolchain.cmake
           cmake --build build -j"$(nproc)"
 
       - name: Verify PE32 DLL
         run: |
-          file build/MagickaMod.dll | grep -q "PE32"
+          file build/MagickaMod.dll | grep -qE 'PE32 executable.*\(DLL\)'
 
       - name: Syntax-check shell scripts
         run: |
           bash -n install.sh installer/install.sh scripts/play.sh scripts/package_release.sh
 
       - name: Upload DLL artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: MagickaMod-dll
           path: build/MagickaMod.dll

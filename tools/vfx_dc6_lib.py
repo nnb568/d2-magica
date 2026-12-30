@@ -105,11 +105,15 @@ def decode_xnb_texture3d(data: bytes) -> list[Image.Image]:
     if version not in (4, 5):
         raise xnb.XNBError(f"unsupported XNB version {version}")
     size = struct.unpack_from("<I", data, 6)[0]
+    if size < 10 or size > len(data):
+        raise xnb.XNBError("invalid XNB file size")
     payload = data[10:size]
     if flags & 0x80:
         payload = xnb.decompress_xnb_lzx(payload)
     reader = xnb.Reader(payload)
     count = reader.varint()
+    if count > 4096:
+        raise xnb.XNBError("unreasonable XNB type-reader count")
     readers = [(reader.string(), reader.i32()) for _ in range(count)]
     if reader.varint():
         raise xnb.XNBError("Texture3D has shared resources; unsupported")

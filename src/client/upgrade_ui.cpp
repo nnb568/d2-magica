@@ -952,7 +952,7 @@ bool handle_mouse(UINT msg, int mouse_x, int mouse_y) noexcept {
     g_ui.mouse_y = mouse_y;
     if (is_up(msg)) {
         g_ui.pressed_icon = -1;
-        g_ui.pressed_button = 0;
+        g_ui.pressed_button = -1;
     }
     if (!is_down(msg) && !is_up(msg)) return false;
     const auto modules = d2::v113c::resolve_modules();

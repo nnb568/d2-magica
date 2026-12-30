@@ -37,6 +37,10 @@ public:
     // Returns true only if all restores succeeded.
     bool restore_all();
 
+    // Drops all recorded patches without touching target memory. Use when the
+    // patched module has already been unloaded.
+    void abandon() noexcept;
+
     std::size_t patch_count() const noexcept;
 
 private:

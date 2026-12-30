@@ -294,6 +294,9 @@ inline bool within_radius(const world::Point& a, const world::Point& b,
 
 // Converts a float amount into D2's 8.8 fixed-point damage units.
 inline std::int32_t fixed_damage(float damage) noexcept {
+    if (!std::isfinite(damage)) {
+        return 0;
+    }
     const double scaled = static_cast<double>(damage) * 256.0;
     const double bounded = std::max<double>(
         static_cast<double>(INT32_MIN),

@@ -60,6 +60,7 @@ void install_all_hooks_once() {
     if (g_hooks_installed.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
+    write_startup_log();
     magicka::net::install_net_transport();
     magicka::client::install_input_hook();
     magicka::client::install_hud_hook();
@@ -68,15 +69,22 @@ void install_all_hooks_once() {
     magicka::server::install_game_tick_hook();
 }
 
-void uninstall_all_hooks_once() {
+void uninstall_all_hooks_once(bool process_terminating) {
     if (!g_hooks_installed.exchange(false, std::memory_order_acq_rel)) {
         return;
     }
-    magicka::server::uninstall_game_tick_hook();
-    magicka::server::uninstall_damage_hook();
-    magicka::client::uninstall_hud_hook();
-    magicka::client::uninstall_input_hook();
-    magicka::net::uninstall_net_transport();
+    magicka::server::uninstall_game_tick_hook(process_terminating);
+    magicka::server::uninstall_damage_hook(process_terminating);
+    magicka::client::uninstall_hud_hook(process_terminating);
+    magicka::client::uninstall_input_hook(process_terminating);
+    magicka::net::uninstall_net_transport(process_terminating);
+}
+
+// Deferred bootstrap when loaded without PlugY: executes after DllMain
+// releases the OS loader lock so file I/O, mutexes, and hook setup stay safe.
+DWORD WINAPI standalone_bootstrap_thread(LPVOID) {
+    install_all_hooks_once();
+    return 0;
 }
 
 } // namespace
@@ -88,7 +96,7 @@ extern "C" __declspec(dllexport) void __stdcall _Init() {
 }
 
 extern "C" __declspec(dllexport) void __stdcall _Release() {
-    uninstall_all_hooks_once();
+    uninstall_all_hooks_once(false);
 }
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved) {
@@ -96,14 +104,19 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved) {
     case DLL_PROCESS_ATTACH:
         (void)lpReserved;
         ::DisableThreadLibraryCalls(hinstDLL);
-        write_startup_log();
         if (::GetModuleHandleA("PlugY.dll") == nullptr) {
-            install_all_hooks_once();
+            HANDLE bootstrap = ::CreateThread(
+                nullptr, 0, &standalone_bootstrap_thread, nullptr, 0, nullptr);
+            if (bootstrap != nullptr) {
+                ::CloseHandle(bootstrap);
+            }
         }
         break;
     case DLL_PROCESS_DETACH:
-        (void)lpReserved;
-        uninstall_all_hooks_once();
+        // On process termination (lpReserved != nullptr), other threads may
+        // have been forcibly killed while holding locks and D2 DLLs may
+        // already be torn down: only flip atomic stop/disable flags.
+        uninstall_all_hooks_once(lpReserved != nullptr);
         break;
     default:
         break;

@@ -15,6 +15,7 @@ import math
 import os
 import shutil
 import sys
+from pathlib import Path
 
 import bpy
 
@@ -53,11 +54,16 @@ CAM_DISTANCE = 10.0
 # CLI
 # ---------------------------------------------------------------------------
 
+DEFAULT_CACHE = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "d2-magica"
+DEFAULT_GLB = DEFAULT_CACHE / "wizard_model" / "wizard.glb"
+DEFAULT_OUT_DIR = DEFAULT_CACHE / "wizard_renders"
+
+
 def parse_args():
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     p = argparse.ArgumentParser(prog='render_wizard_d2.py')
-    p.add_argument('--glb', default='/tmp/wizard_model/wizard.glb')
-    p.add_argument('--out-dir', default='/tmp/wizard_renders')
+    p.add_argument('--glb', default=str(DEFAULT_GLB))
+    p.add_argument('--out-dir', default=str(DEFAULT_OUT_DIR))
     p.add_argument('--size', type=int, default=160)
     p.add_argument('--samples', type=int, default=12)
     p.add_argument('--test-single-frame', action='store_true')
@@ -332,9 +338,26 @@ def sample_frame(scene, f0, f1, i, n_frames, looping):
 # Rendering
 # ---------------------------------------------------------------------------
 
+def ensure_dir(path, private=False):
+    if not private:
+        os.makedirs(path, exist_ok=True)
+        return
+    missing = []
+    current = os.path.abspath(path)
+    while not os.path.exists(current):
+        missing.append(current)
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
+    for directory in reversed(missing):
+        os.mkdir(directory, 0o700)
+
+
 def render_all(args, scene, root, arm, modes, out_dir, pivot):
     single = args.test_single_frame
-    os.makedirs(out_dir, exist_ok=True)
+    private = (out_dir == str(DEFAULT_OUT_DIR))
+    ensure_dir(out_dir, private)
     rendered = []
 
     for mode in modes:
@@ -357,7 +380,7 @@ def render_all(args, scene, root, arm, modes, out_dir, pivot):
         for dir_idx, deg in dirs:
             root.rotation_euler = (0.0, 0.0, math.radians(180.0 - deg))
             dir_out = os.path.join(out_dir, mode, 'dir_%02d' % dir_idx)
-            os.makedirs(dir_out, exist_ok=True)
+            ensure_dir(dir_out, private)
 
             n = 1 if single else n_frames
             for i in range(n):

@@ -9,6 +9,7 @@ namespace magicka {
 namespace {
 
 constexpr std::uint64_t kValidMagickMask = (std::uint64_t{1} << kMagickCount) - 1;
+constexpr int kMaxJsonDepth = 32;
 
 std::uint8_t Rank(const std::array<std::uint8_t, kElementSkillCount>& ranks, ElementSkill skill) noexcept {
     const auto i = static_cast<std::size_t>(skill);
@@ -180,7 +181,8 @@ private:
         }
         return true;
     }
-    bool SkipValue() {
+    bool SkipValue(int depth = 0) {
+        if (depth > kMaxJsonDepth) return false;
         if (position_ >= text_.size()) return false;
         const char c = text_[position_];
         if (c == '"') {
@@ -197,7 +199,7 @@ private:
                 Skip();
                 if (!Take(':')) return false;
                 Skip();
-                if (!SkipValue()) return false;
+                if (!SkipValue(depth + 1)) return false;
                 Skip();
                 if (Take('}')) return true;
                 if (!Take(',')) return false;
@@ -209,7 +211,7 @@ private:
             Skip();
             if (Take(']')) return true;
             while (true) {
-                if (!SkipValue()) return false;
+                if (!SkipValue(depth + 1)) return false;
                 Skip();
                 if (Take(']')) return true;
                 if (!Take(',')) return false;
@@ -663,15 +665,15 @@ float IceShardSpreadScale(const GearCombatStats& gear) noexcept {
 
 std::string SerializeUpgradeProfile(const UpgradeProfile& p) {
     std::string text = "{\"e\":[";
-    auto append = [&text](const auto& values) {
+    auto append = [&text](const auto& values, std::uint8_t cap) {
         for (std::size_t i = 0; i < values.size(); ++i) {
             if (i) text += ',';
-            text += std::to_string(values[i]);
+            text += std::to_string(std::min<std::uint8_t>(values[i], cap));
         }
     };
-    append(p.elementRanks);
-    text += "],\"f\":["; append(p.formRanks);
-    text += "],\"p\":["; append(p.passiveRanks);
+    append(p.elementRanks, kMaxElementRank);
+    text += "],\"f\":["; append(p.formRanks, kMaxFormRank);
+    text += "],\"p\":["; append(p.passiveRanks, kMaxPassiveRank);
     text += "],\"m\":" + std::to_string(p.unlockedMagicksMask & kValidMagickMask) + "}";
     return text;
 }

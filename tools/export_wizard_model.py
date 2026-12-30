@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import struct
 import sys
 from pathlib import Path
@@ -33,7 +34,7 @@ from xnb_tex_extract import (  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MESH = ROOT / "assets_raw/Content/Models/Characters/Wizard/avatar_wizard1_mesh_0.xnb"
 DEFAULT_ANIM = ROOT / "assets_raw/Content/Models/Characters/Wizard/wizard_animation_0.xnb"
-DEFAULT_OUT = Path("/tmp/wizard_model")
+DEFAULT_OUT = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "d2-magica" / "wizard_model"
 
 WIZARD_DIR = DEFAULT_MESH.parent
 ROBE_COLOR = (46, 92, 217)  # royal blue
@@ -996,7 +997,18 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         out_dir = args.out_dir
-        out_dir.mkdir(parents=True, exist_ok=True)
+        if out_dir == DEFAULT_OUT:
+            missing = []
+            current = out_dir
+            while not current.exists():
+                missing.append(current)
+                if current.parent == current:
+                    break
+                current = current.parent
+            for directory in reversed(missing):
+                directory.mkdir(mode=0o700, exist_ok=True)
+        else:
+            out_dir.mkdir(parents=True, exist_ok=True)
 
         mesh_parser = load_content(args.mesh)
         mesh_root = mesh_parser.root

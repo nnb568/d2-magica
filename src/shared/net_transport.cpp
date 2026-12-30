@@ -73,6 +73,26 @@ bool is_allowed_name_char(unsigned char c) noexcept {
            (c >= '0' && c <= '9') || c == '_' || c == '-';
 }
 
+bool is_reserved_device_name(const std::string& name) noexcept {
+    std::string upper;
+    upper.reserve(name.size());
+    for (unsigned char c : name) {
+        upper.push_back(static_cast<char>(
+            (c >= 'a' && c <= 'z')
+                ? static_cast<char>(c - 'a' + 'A')
+                : static_cast<char>(c)));
+    }
+    if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL") {
+        return true;
+    }
+    if (upper.size() == 4) {
+        const bool comOrLpt =
+            upper.compare(0, 3, "COM") == 0 || upper.compare(0, 3, "LPT") == 0;
+        if (comOrLpt && upper[3] >= '1' && upper[3] <= '9') return true;
+    }
+    return false;
+}
+
 std::string read_player_name(void* player) {
     if (player == nullptr) return {};
     const auto* bytes = static_cast<const std::uint8_t*>(player);
@@ -97,7 +117,9 @@ std::string sanitize_name(const std::string& name) {
     for (unsigned char c : name) {
         if (is_allowed_name_char(c)) safe.push_back(static_cast<char>(c));
     }
-    return safe.empty() ? std::string("char") : safe;
+    if (safe.empty()) return std::string("char");
+    if (is_reserved_device_name(safe)) return "_" + safe;
+    return safe;
 }
 
 bool save_directory(std::string& directory) {
@@ -134,6 +156,10 @@ bool load_local_profile(const std::string& name, UpgradeProfile& profile) {
     if (!sidecar_path(name, path)) return false;
     std::ifstream input(path.c_str(), std::ios::binary);
     if (!input) return true; // Fresh character
+    input.seekg(0, std::ios::end);
+    const std::streamoff fileSize = input.tellg();
+    if (fileSize < 0 || fileSize > 16384) return false;
+    input.seekg(0, std::ios::beg);
     std::string text((std::istreambuf_iterator<char>(input)),
                      std::istreambuf_iterator<char>());
     while (!text.empty() &&
@@ -162,13 +188,20 @@ bool load_local_profile(const std::string& name, UpgradeProfile& profile) {
     return false;
 }
 
+std::mutex g_save_io_mutex;
+
 bool write_local_profile(const std::string& name,
                          const UpgradeProfile& profile) {
     if (name.empty()) return false;
     std::string path;
     if (!sidecar_path(name, path)) return false;
-    if (path.size() + 4 >= MAX_PATH) return false;
-    const std::string tmp = path + ".tmp";
+    std::lock_guard<std::mutex> saveLock(g_save_io_mutex);
+    static std::atomic<std::uint64_t> atomicSeq{0};
+    const std::uint64_t seq = atomicSeq.fetch_add(1, std::memory_order_relaxed);
+    const std::string tmp =
+        path + "." + std::to_string(static_cast<unsigned long>(GetCurrentProcessId())) +
+        "." + std::to_string(seq) + ".tmp";
+    if (tmp.size() >= MAX_PATH) return false;
     {
         std::ofstream out(tmp.c_str(),
                           std::ios::binary | std::ios::out | std::ios::trunc);
@@ -208,6 +241,8 @@ struct ClientNetState {
     bool helloSent = false;
     bool profileAcked = false;
     bool profileDirty = false;
+    std::uint64_t profileGen = 0;
+    std::uint32_t pendingUpgradeRequests = 0;
     std::uint32_t lastHelloMs = 0;
 
     bool hasSentInput = false;
@@ -232,6 +267,53 @@ std::atomic<std::uintptr_t> g_server_orig_fn{0};
 
 std::atomic<std::uintptr_t> g_client_hooked_base{0};
 std::atomic<std::uintptr_t> g_client_orig_fn{0};
+
+std::atomic<std::uint32_t> g_server_active_calls{0};
+std::atomic<std::uint32_t> g_client_active_calls{0};
+
+struct ActiveCallGuard {
+    explicit ActiveCallGuard(std::atomic<std::uint32_t>& counter) noexcept
+        : counter_(counter) {
+        counter_.fetch_add(1, std::memory_order_acq_rel);
+    }
+    ~ActiveCallGuard() noexcept {
+        counter_.fetch_sub(1, std::memory_order_acq_rel);
+    }
+    ActiveCallGuard(const ActiveCallGuard&) = delete;
+    ActiveCallGuard& operator=(const ActiveCallGuard&) = delete;
+
+private:
+    std::atomic<std::uint32_t>& counter_;
+};
+
+UpgradeProfile clamp_upgrade_profile(const UpgradeProfile& raw,
+                                     std::uint8_t playerLevel) {
+    UpgradeProfile clean{};
+    for (std::size_t i = 0; i < clean.elementRanks.size(); ++i) {
+        clean.elementRanks[i] = std::min(raw.elementRanks[i], kMaxElementRank);
+    }
+    for (std::size_t i = 0; i < clean.formRanks.size(); ++i) {
+        clean.formRanks[i] = std::min(raw.formRanks[i], kMaxFormRank);
+    }
+    for (std::size_t i = 0; i < clean.passiveRanks.size(); ++i) {
+        const auto passive = static_cast<ArcanumPassive>(i);
+        if (playerLevel >= ArcanumRequiredLevel(passive)) {
+            clean.passiveRanks[i] = std::min(raw.passiveRanks[i], kMaxPassiveRank);
+        }
+    }
+    std::uint64_t mask = 0;
+    for (std::size_t i = 0; i < kMagickCount; ++i) {
+        const std::uint64_t bit = 1ull << i;
+        if ((raw.unlockedMagicksMask & bit) == 0u) continue;
+        const auto magick = static_cast<MagickType>(i);
+        if (IsMagickImplemented(magick) &&
+            playerLevel >= MagickRequiredLevel(magick)) {
+            mask |= bit;
+        }
+    }
+    clean.unlockedMagicksMask = mask;
+    return clean;
+}
 
 // --- D2Net send wrappers ----------------------------------------------------
 
@@ -263,6 +345,7 @@ bool send_c2s_packet(const Packet& packet) noexcept {
 DWORD __fastcall server_c2s_0x66_hook(void* pGame, void* pPlayer,
                                       const std::uint8_t* pPacket,
                                       std::uint32_t nLen) {
+    ActiveCallGuard activeGuard(g_server_active_calls);
     PacketHeader hdr{};
     if (!parse_envelope(pPacket, nLen, kD2OpcodeC2S, hdr)) {
         const std::uintptr_t orig =
@@ -348,6 +431,7 @@ DWORD __fastcall server_c2s_0x66_hook(void* pGame, void* pPlayer,
 // --- Client S2C[0xAE] hook --------------------------------------------------
 
 void __fastcall client_s2c_0xae_hook(const std::uint8_t* pPacket) {
+    ActiveCallGuard activeGuard(g_client_active_calls);
     if (pPacket == nullptr) return;
 
     const std::uint16_t d2Len =
@@ -383,17 +467,23 @@ void __fastcall client_s2c_0xae_hook(const std::uint8_t* pPacket) {
                 bool requestSave = false;
                 if (decode_s2c_upgrade_state(hdr.body, hdr.bodyLen, snap,
                                              requestSave)) {
-                    bridge.set_upgrade_snapshot(snap);
+                    snap.profile =
+                        clamp_upgrade_profile(snap.profile, snap.playerLevel);
                     std::string saveName;
                     UpgradeProfile saveProfile{};
+                    std::uint64_t savedGen = 0;
                     bool doWrite = false;
                     {
                         std::lock_guard<std::mutex> lock(g_client_mutex);
                         if (snap.loaded && g_client.helloSent) {
                             g_client.profileAcked = true;
                             g_client.localProfile = snap.profile;
-                            if (requestSave) {
+                            if (requestSave &&
+                                g_client.pendingUpgradeRequests > 0u) {
+                                --g_client.pendingUpgradeRequests;
                                 g_client.profileDirty = true;
+                                ++g_client.profileGen;
+                                savedGen = g_client.profileGen;
                                 if (!g_client.preserveFile &&
                                     !g_client.charName.empty()) {
                                     saveName = g_client.charName;
@@ -403,9 +493,13 @@ void __fastcall client_s2c_0xae_hook(const std::uint8_t* pPacket) {
                             }
                         }
                     }
+                    bridge.set_upgrade_snapshot(snap);
                     if (doWrite && write_local_profile(saveName, saveProfile)) {
                         std::lock_guard<std::mutex> lock(g_client_mutex);
-                        g_client.profileDirty = false;
+                        if (g_client.profileGen == savedGen &&
+                            g_client.charName == saveName) {
+                            g_client.profileDirty = false;
+                        }
                     }
                 }
                 break;
@@ -591,35 +685,52 @@ void install_net_transport() {
     g_poll_thread = CreateThread(nullptr, 0, &poll_thread_proc, nullptr, 0, nullptr);
 }
 
-void uninstall_net_transport() {
+void uninstall_net_transport(bool process_terminating) {
     g_stop.store(true, std::memory_order_release);
-    if (g_poll_thread != nullptr) {
-        WaitForSingleObject(g_poll_thread, 2000);
-        CloseHandle(g_poll_thread);
-        g_poll_thread = nullptr;
+    if (process_terminating) return;
+
+    HANDLE thread = g_poll_thread;
+    g_poll_thread = nullptr;
+    if (thread != nullptr) {
+        WaitForSingleObject(thread, 2000);
+        CloseHandle(thread);
     }
 
-    std::lock_guard<std::mutex> lock(g_hook_mutex);
-    const std::uintptr_t gbase =
-        reinterpret_cast<std::uintptr_t>(GetModuleHandleA("D2Game.dll"));
-    const std::uintptr_t ghooked =
-        g_server_hooked_base.exchange(0, std::memory_order_acq_rel);
-    const std::uintptr_t gorig =
-        g_server_orig_fn.exchange(0, std::memory_order_acq_rel);
-    if (ghooked != 0 && ghooked == gbase && gorig != 0) {
-        patch_u32(gbase + d2::v113c::d2game::C2S0x66Slot,
-                  static_cast<std::uint32_t>(gorig));
+    {
+        std::lock_guard<std::mutex> lock(g_hook_mutex);
+        const std::uintptr_t gbase =
+            reinterpret_cast<std::uintptr_t>(GetModuleHandleA("D2Game.dll"));
+        const std::uintptr_t ghooked =
+            g_server_hooked_base.load(std::memory_order_acquire);
+        const std::uintptr_t gorig =
+            g_server_orig_fn.load(std::memory_order_acquire);
+        if (ghooked != 0 && ghooked == gbase && gorig != 0) {
+            patch_u32(gbase + d2::v113c::d2game::C2S0x66Slot,
+                      static_cast<std::uint32_t>(gorig));
+        }
+        g_server_hooked_base.store(0, std::memory_order_release);
+        g_server_orig_fn.store(0, std::memory_order_release);
+
+        const std::uintptr_t cbase =
+            reinterpret_cast<std::uintptr_t>(GetModuleHandleA("D2Client.dll"));
+        const std::uintptr_t chooked =
+            g_client_hooked_base.load(std::memory_order_acquire);
+        const std::uintptr_t corig =
+            g_client_orig_fn.load(std::memory_order_acquire);
+        if (chooked != 0 && chooked == cbase && corig != 0) {
+            patch_u32(cbase + d2::v113c::d2client::S2C0xAESlot,
+                      static_cast<std::uint32_t>(corig));
+        }
+        g_client_hooked_base.store(0, std::memory_order_release);
+        g_client_orig_fn.store(0, std::memory_order_release);
     }
 
-    const std::uintptr_t cbase =
-        reinterpret_cast<std::uintptr_t>(GetModuleHandleA("D2Client.dll"));
-    const std::uintptr_t chooked =
-        g_client_hooked_base.exchange(0, std::memory_order_acq_rel);
-    const std::uintptr_t corig =
-        g_client_orig_fn.exchange(0, std::memory_order_acq_rel);
-    if (chooked != 0 && chooked == cbase && corig != 0) {
-        patch_u32(cbase + d2::v113c::d2client::S2C0xAESlot,
-                  static_cast<std::uint32_t>(corig));
+    for (int i = 0; i < 200; ++i) {
+        if (g_server_active_calls.load(std::memory_order_acquire) == 0u &&
+            g_client_active_calls.load(std::memory_order_acquire) == 0u) {
+            break;
+        }
+        Sleep(1);
     }
 
     server_clear_all_inboxes();
@@ -723,7 +834,19 @@ void client_on_frame(const d2::v113c::Modules& modules, void* localPlayer,
     // Drain outgoing cast commands (up to 16 per frame).
     shared::CastCommand cmd{};
     for (int i = 0; i < 16 && bridge.pop_cast(cmd); ++i) {
-        (void)send_c2s_packet(encode_c2s_cast_command(cmd));
+        const bool isUpgradeMutation =
+            cmd.kind == shared::CommandKind::AllocateUpgrade ||
+            cmd.kind == shared::CommandKind::RespecUpgrades;
+        if (isUpgradeMutation) {
+            std::lock_guard<std::mutex> lock(g_client_mutex);
+            ++g_client.pendingUpgradeRequests;
+        }
+        if (!send_c2s_packet(encode_c2s_cast_command(cmd)) && isUpgradeMutation) {
+            std::lock_guard<std::mutex> lock(g_client_mutex);
+            if (g_client.pendingUpgradeRequests > 0u) {
+                --g_client.pendingUpgradeRequests;
+            }
+        }
     }
 }
 

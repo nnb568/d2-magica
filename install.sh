@@ -91,12 +91,20 @@ say() { printf '%s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 
 win_escape() {
-  local p="${1%/}" q='' i c
+  local p="$1" q='' i c
+  if [[ "$p" =~ [[:cntrl:]] ]]; then
+    return 1
+  fi
+  while [[ "$p" == */ ]]; do
+    p="${p%/}"
+  done
   p="${p#/}"
   for ((i = 0; i < ${#p}; i++)); do
     c="${p:i:1}"
     if [[ "$c" == "/" || "$c" == "\\" ]]; then
       q+='\\'
+    elif [[ "$c" == '"' ]]; then
+      q+='\"'
     else
       q+="$c"
     fi
@@ -107,17 +115,23 @@ win_escape() {
 patch_user_reg() {
   local reg="$1" dir="$2"
   [[ -f "$reg" ]] || return 0
-  local install win_prog win_save
-  install="$(win_escape "$dir")"
+  local install win_prog win_save tmp
+  if ! install="$(win_escape "$dir")"; then
+    warn "invalid path (control characters): $dir"
+    return 0
+  fi
   win_prog="${install}"'\\Diablo II.exe'
   win_save="${install}"'\\save\\'
   if [[ $DRY_RUN -eq 1 ]]; then
     say "[dry-run] patch registry paths in '$reg' -> '$dir'"
     return 0
   fi
-  local tmp="${reg}.tmp.$$"
-  if ! REG_INSTALL="$install" REG_PROGRAM="$win_prog" REG_SAVE="$win_save" awk '
-    BEGIN { IGNORECASE = 1; in_sec = 0; n = 0 }
+  if ! tmp="$(mktemp "${reg}.tmp.XXXXXX" 2>/dev/null)"; then
+    warn "failed to create temp file for $reg"
+    return 0
+  fi
+  if ! REG_INSTALL="$install" REG_PROGRAM="$win_prog" REG_SAVE="$win_save" LC_ALL=C awk '
+    BEGIN { in_sec = 0; n = 0 }
     { lines[++n] = $0 }
     function flush() {
       if (in_sec) {
@@ -134,24 +148,25 @@ patch_user_reg() {
         has_cr = (line ~ /\r$/)
         sub(/\r$/, "", line)
         eol = has_cr ? "\r" : ""
+        ll = tolower(line)
         if (line ~ /^[[:space:]]*\[/) {
           flush()
-          if (line ~ /^\[Software\\\\Blizzard Entertainment\\\\Diablo II\]/) {
+          if (ll ~ /^\[software\\\\blizzard entertainment\\\\diablo ii\]/) {
             in_sec = 1; seen_i = 0; seen_p = 0; seen_s = 0
           }
           printf "%s%s\n", line, eol
           continue
         }
         if (in_sec) {
-          if (line ~ /^[[:space:]]*"InstallPath"[[:space:]]*=/) {
+          if (ll ~ /^[[:space:]]*"installpath"[[:space:]]*=/) {
             printf "\"InstallPath\"=\"%s\"%s\n", ENVIRON["REG_INSTALL"], eol
             seen_i = 1; continue
           }
-          if (line ~ /^[[:space:]]*"Program"[[:space:]]*=/) {
+          if (ll ~ /^[[:space:]]*"program"[[:space:]]*=/) {
             printf "\"Program\"=\"%s\"%s\n", ENVIRON["REG_PROGRAM"], eol
             seen_p = 1; continue
           }
-          if (line ~ /^[[:space:]]*"Save Path"[[:space:]]*=/) {
+          if (ll ~ /^[[:space:]]*"save path"[[:space:]]*=/) {
             printf "\"Save Path\"=\"%s\"%s\n", ENVIRON["REG_SAVE"], eol
             seen_s = 1; continue
           }
@@ -160,7 +175,7 @@ patch_user_reg() {
       }
       flush()
     }
-  ' "$reg" > "$tmp"; then
+  ' < "$reg" > "$tmp"; then
     rm -f "$tmp"
     warn "failed to update $reg"
     return 0
@@ -175,50 +190,153 @@ patch_user_reg() {
 
 patch_plugy_ini() {
   local src="$1" dst="$2"
-  awk '
-    BEGIN { IGNORECASE = 1; n = 0; sec = ""; s_param = 0; s_dll = 0; s_act = 0; s_path = 0 }
-    { lines[++n] = $0 }
+  LC_ALL=C awk '
+    function trim(s) {
+      sub(/^[[:space:]]+/, "", s)
+      sub(/[[:space:]]+$/, "", s)
+      return s
+    }
+    function has_flag(val, flag,   n, a, i, t) {
+      n = split(val, a, /[[:space:]]+/)
+      for (i = 1; i <= n; i++) {
+        t = tolower(a[i])
+        if (t == flag) return 1
+      }
+      return 0
+    }
+    function append_flags(val,   add) {
+      add = ""
+      if (!has_flag(val, "-3dfx")) add = add " -3dfx"
+      if (!has_flag(val, "-direct")) add = add " -direct"
+      if (!has_flag(val, "-txt")) add = add " -txt"
+      if (add == "") return val
+      val = trim(val)
+      if (val == "") return substr(add, 2)
+      return val add
+    }
+    function has_magicka(val,   n, a, i, t) {
+      n = split(val, a, "|")
+      for (i = 1; i <= n; i++) {
+        t = trim(a[i])
+        sub(/^"/, "", t)
+        sub(/"$/, "", t)
+        t = trim(t)
+        if (tolower(t) == "magickamod.dll") return 1
+      }
+      return 0
+    }
+    function append_dll(val) {
+      val = trim(val)
+      if (val == "") return "MagickaMod.dll"
+      if (val ~ /\|$/) return val "MagickaMod.dll"
+      return val "|MagickaMod.dll"
+    }
     function flush() {
-      if (sec == "LAUNCHING" && !s_param) printf "Param=-3dfx -direct -txt%s\n", crlf
-      if (sec == "GENERAL" && !s_dll) printf "DllToLoad=MagickaMod.dll%s\n", crlf
-      if (sec == "SAVEPATH") {
-        if (!s_act) printf "ActiveSavePathChange=1%s\n", crlf
-        if (!s_path) printf "SavePath=save\\%s\n", crlf
+      if (sec == "LAUNCHING") {
+        if (!has_param) printf "Param=-3dfx -direct -txt%s\n", crlf
+      } else if (sec == "GENERAL") {
+        if (!dll_present && !has_dllto && !added_dll) printf "DllToLoad=MagickaMod.dll%s\n", crlf
+      } else if (sec == "SAVEPATH") {
+        if (!has_act) printf "ActiveSavePathChange=1%s\n", crlf
+        if (!has_path) printf "SavePath=save\\%s\n", crlf
       }
       sec = ""
     }
+    BEGIN {
+      BOM = "\357\273\277"
+      n = 0
+      seen_launching = 0; seen_general = 0; seen_savepath = 0
+      has_param = 0; has_dllto = 0; dll_present = 0
+      has_act = 0; has_path = 0
+      sec = ""
+    }
+    {
+      raw = $0
+      has_cr = (raw ~ /\r$/)
+      sub(/\r$/, "", raw)
+      b = ""
+      if (NR == 1 && substr(raw, 1, 3) == BOM) {
+        b = BOM
+        raw = substr(raw, 4)
+      }
+      n++
+      line[n] = raw
+      bom[n] = b
+      cr[n] = has_cr
+    }
     END {
-      crlf = (n > 0 && lines[1] ~ /\r$/) ? "\r" : ""
+      crlf = (n > 0 && cr[1]) ? "\r" : ""
       for (i = 1; i <= n; i++) {
-        line = lines[i]
-        has_cr = (line ~ /\r$/)
-        sub(/\r$/, "", line)
-        eol = has_cr ? "\r" : ""
-        if (line ~ /^[[:space:]]*\[/) {
-          flush()
-          if (line ~ /^[[:space:]]*\[LAUNCHING\][[:space:]]*$/) { sec = "LAUNCHING"; s_param = 0 }
-          else if (line ~ /^[[:space:]]*\[GENERAL\][[:space:]]*$/) { sec = "GENERAL"; s_dll = 0 }
-          else if (line ~ /^[[:space:]]*\[SAVEPATH\][[:space:]]*$/) { sec = "SAVEPATH"; s_act = 0; s_path = 0 }
-          printf "%s%s\n", line, eol
+        l = line[i]
+        ll = tolower(l)
+        if (ll ~ /^[[:space:]]*\[/) {
+          if (ll ~ /^[[:space:]]*\[launching\][[:space:]]*$/) { sec = "LAUNCHING"; seen_launching = 1 }
+          else if (ll ~ /^[[:space:]]*\[general\][[:space:]]*$/) { sec = "GENERAL"; seen_general = 1 }
+          else if (ll ~ /^[[:space:]]*\[savepath\][[:space:]]*$/) { sec = "SAVEPATH"; seen_savepath = 1 }
+          else sec = ""
           continue
         }
-        if (sec == "LAUNCHING" && line ~ /^[[:space:]]*Param[[:space:]]*=/) {
-          printf "Param=-3dfx -direct -txt%s\n", eol; s_param = 1; continue
+        if (sec == "LAUNCHING" && ll ~ /^[[:space:]]*param[[:space:]]*=/) {
+          has_param = 1
+        } else if (sec == "GENERAL") {
+          if (ll ~ /^[[:space:]]*dlltoload[[:space:]]*=/) {
+            has_dllto = 1
+            v = l; sub(/^[^=]*=/, "", v)
+            if (has_magicka(v)) dll_present = 1
+          } else if (ll ~ /^[[:space:]]*dlltoload2[[:space:]]*=/) {
+            v = l; sub(/^[^=]*=/, "", v)
+            if (has_magicka(v)) dll_present = 1
+          }
+        } else if (sec == "SAVEPATH") {
+          if (ll ~ /^[[:space:]]*activesavepathchange[[:space:]]*=/) has_act = 1
+          else if (ll ~ /^[[:space:]]*savepath[[:space:]]*=/) has_path = 1
         }
-        if (sec == "GENERAL" && line ~ /^[[:space:]]*DllToLoad[[:space:]]*=/) {
-          printf "DllToLoad=MagickaMod.dll%s\n", eol; s_dll = 1; continue
+      }
+      sec = ""
+      added_dll = 0
+      for (i = 1; i <= n; i++) {
+        l = line[i]
+        ll = tolower(l)
+        eol = cr[i] ? "\r" : ""
+        if (ll ~ /^[[:space:]]*\[/) {
+          flush()
+          if (ll ~ /^[[:space:]]*\[launching\][[:space:]]*$/) sec = "LAUNCHING"
+          else if (ll ~ /^[[:space:]]*\[general\][[:space:]]*$/) sec = "GENERAL"
+          else if (ll ~ /^[[:space:]]*\[savepath\][[:space:]]*$/) sec = "SAVEPATH"
+          else sec = ""
+          printf "%s%s%s\n", bom[i], l, eol
+          continue
         }
-        if (sec == "SAVEPATH" && line ~ /^[[:space:]]*ActiveSavePathChange[[:space:]]*=/) {
-          printf "ActiveSavePathChange=1%s\n", eol; s_act = 1; continue
+        if (sec == "LAUNCHING" && ll ~ /^[[:space:]]*param[[:space:]]*=/) {
+          v = l; sub(/^[^=]*=/, "", v)
+          l = substr(l, 1, index(l, "=")) append_flags(v)
+        } else if (sec == "GENERAL" && !dll_present && !added_dll && ll ~ /^[[:space:]]*dlltoload[[:space:]]*=/) {
+          v = l; sub(/^[^=]*=/, "", v)
+          l = substr(l, 1, index(l, "=")) append_dll(v)
+          added_dll = 1
+        } else if (sec == "SAVEPATH" && ll ~ /^[[:space:]]*activesavepathchange[[:space:]]*=/) {
+          l = substr(l, 1, index(l, "=")) "1"
+        } else if (sec == "SAVEPATH" && ll ~ /^[[:space:]]*savepath[[:space:]]*=/) {
+          l = substr(l, 1, index(l, "=")) "save\\"
         }
-        if (sec == "SAVEPATH" && line ~ /^[[:space:]]*SavePath[[:space:]]*=/) {
-          printf "SavePath=save\\%s\n", eol; s_path = 1; continue
-        }
-        printf "%s%s\n", line, eol
+        printf "%s%s%s\n", bom[i], l, eol
       }
       flush()
+      if (!seen_launching) {
+        printf "[LAUNCHING]%s\n", crlf
+        printf "Param=-3dfx -direct -txt%s\n", crlf
+      }
+      if (!seen_general) {
+        printf "[GENERAL]%s\n", crlf
+        printf "DllToLoad=MagickaMod.dll%s\n", crlf
+      }
+      if (!seen_savepath) {
+        printf "[SAVEPATH]%s\n", crlf
+        printf "ActiveSavePathChange=1%s\n", crlf
+        printf "SavePath=save\\%s\n", crlf
+      }
     }
-  ' "$src" > "$dst"
+  ' < "$src" > "$dst"
 }
 
 check_plugy_ini() {
@@ -231,17 +349,64 @@ check_plugy_ini() {
     fi
     return 0
   fi
-  if ! awk '
-    BEGIN { IGNORECASE = 1 }
-    { sub(/\r$/, "") }
-    /^[[:space:]]*\[/ { in_general = ($0 ~ /^[[:space:]]*\[GENERAL\][[:space:]]*$/); next }
-    in_general && $0 ~ /^[[:space:]]*DllToLoad2?[[:space:]]*(=|.*\|)[[:space:]]*MagickaMod\.dll([[:space:]]*\||[[:space:]]*$)/ { found = 1 }
+  if ! LC_ALL=C awk '
+    BEGIN { BOM = "\357\273\277" }
+    function trim(s) {
+      sub(/^[[:space:]]+/, "", s)
+      sub(/[[:space:]]+$/, "", s)
+      return s
+    }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (NR == 1 && substr(line, 1, 3) == BOM) line = substr(line, 4)
+      ll = tolower(line)
+      if (ll ~ /^[[:space:]]*\[/) {
+        in_general = (ll ~ /^[[:space:]]*\[general\][[:space:]]*$/)
+        next
+      }
+      if (in_general && ll ~ /^[[:space:]]*dlltoload2?[[:space:]]*=/) {
+        val = line
+        sub(/^[^=]*=/, "", val)
+        n = split(val, a, "|")
+        for (i = 1; i <= n; i++) {
+          t = trim(a[i])
+          sub(/^"/, "", t)
+          sub(/"$/, "", t)
+          t = trim(t)
+          if (tolower(t) == "magickamod.dll") found = 1
+        }
+      }
+    }
     END { exit(found ? 0 : 1) }
-  ' "$ini"; then
+  ' < "$ini"; then
     warn "${label}PlugY.ini: set 'DllToLoad=MagickaMod.dll' under [GENERAL] (file left untouched)"
   fi
-  if [[ "$check_param" == "1" ]] && ! grep -qiE '^[[:space:]]*Param=.*-direct' "$ini"; then
-    warn "${label}PlugY.ini: add '-direct' to Param under [LAUNCHING] (file left untouched)"
+  if [[ "$check_param" == "1" ]] && ! LC_ALL=C awk '
+    BEGIN { BOM = "\357\273\277" }
+    {
+      line = $0
+      sub(/\r$/, "", line)
+      if (NR == 1 && substr(line, 1, 3) == BOM) line = substr(line, 4)
+      ll = tolower(line)
+      if (ll ~ /^[[:space:]]*\[/) {
+        in_l = (ll ~ /^[[:space:]]*\[launching\][[:space:]]*$/)
+        next
+      }
+      if (in_l && ll ~ /^[[:space:]]*param[[:space:]]*=/) {
+        val = line
+        sub(/^[^=]*=/, "", val)
+        n = split(val, a, /[[:space:]]+/)
+        for (i = 1; i <= n; i++) {
+          t = tolower(a[i])
+          if (t == "-direct") d = 1
+          if (t == "-txt") x = 1
+        }
+      }
+    }
+    END { exit(d && x ? 0 : 1) }
+  ' < "$ini"; then
+    warn "${label}PlugY.ini: add '-direct' and '-txt' to Param under [LAUNCHING] (file left untouched)"
   fi
 }
 
@@ -271,7 +436,10 @@ sync_assets() {
     fi
   done
 
-  if compgen -G "$SRC_EXCEL/*.txt" >/dev/null; then
+  shopt -s nullglob
+  local src_txt=("$SRC_EXCEL"/*.txt)
+  shopt -u nullglob
+  if (( ${#src_txt[@]} )); then
     shopt -s nullglob
     local bins=("$dst_excel"/*.bin)
     shopt -u nullglob
@@ -318,14 +486,14 @@ if [[ $NEEDS_BUILD -eq 1 ]]; then
   if [[ $NO_BUILD -eq 1 ]]; then
     say "skip build (--no-build)"
   elif [[ $DRY_RUN -eq 1 ]]; then
-    if [[ ! -f "$ROOT/build/CMakeCache.txt" ]]; then
-      say "[dry-run] cmake -S '$ROOT' -B '$ROOT/build' -DCMAKE_TOOLCHAIN_FILE='$ROOT/cmake/mingw32-toolchain.cmake'"
+    if [[ ! -f "$ROOT/build/CMakeCache.txt" ]] || ! grep -q '^CMAKE_BUILD_TYPE:STRING=Release$' "$ROOT/build/CMakeCache.txt"; then
+      say "[dry-run] cmake -S '$ROOT' -B '$ROOT/build' -DCMAKE_TOOLCHAIN_FILE='$ROOT/cmake/mingw32-toolchain.cmake' -DCMAKE_BUILD_TYPE=Release"
     fi
     say "[dry-run] cmake --build '$ROOT/build' -j$(nproc)"
   else
     say "building: build/MagickaMod.dll"
-    if [[ ! -f "$ROOT/build/CMakeCache.txt" ]]; then
-      cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw32-toolchain.cmake"
+    if [[ ! -f "$ROOT/build/CMakeCache.txt" ]] || ! grep -q '^CMAKE_BUILD_TYPE:STRING=Release$' "$ROOT/build/CMakeCache.txt"; then
+      cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw32-toolchain.cmake" -DCMAKE_BUILD_TYPE=Release
     fi
     cmake --build "$ROOT/build" -j"$(nproc)"
   fi
@@ -363,10 +531,11 @@ fi
 # 4) Standalone release directory
 GAME_REAL="$(realpath -m -- "$GAME_DIR")"
 RELEASE_REAL="$(realpath -m -- "$RELEASE_DIR")"
-if [[ "$RELEASE_REAL" == "$GAME_REAL" ]]; then
-  echo "error: release directory must not be the dev game directory ($GAME_DIR)" >&2
+if [[ "$RELEASE_REAL" == "$GAME_REAL" || "$RELEASE_REAL" == "$GAME_REAL"/* || "$GAME_REAL" == "$RELEASE_REAL"/* ]]; then
+  echo "error: release directory must not overlap the dev game directory ($GAME_DIR)" >&2
   exit 1
 fi
+RELEASE_DIR="$RELEASE_REAL"
 if [[ -e "$RELEASE_DIR" && ! -d "$RELEASE_DIR" ]]; then
   echo "error: release path exists and is not a directory: $RELEASE_DIR" >&2
   exit 1
@@ -432,10 +601,17 @@ if [[ ! -f "$RELEASE_DIR/PlugY.ini" ]]; then
     if [[ $DRY_RUN -eq 1 ]]; then
       say "[dry-run] seed patched '$GAME_DIR/PlugY.ini' -> '$RELEASE_DIR/PlugY.ini'"
     else
-      tmp="$RELEASE_DIR/PlugY.ini.tmp.$$"
-      patch_plugy_ini "$GAME_DIR/PlugY.ini" "$tmp"
-      mv -f "$tmp" "$RELEASE_DIR/PlugY.ini"
-      say "seeded: release/PlugY.ini (patched)"
+      if tmp="$(mktemp "$RELEASE_DIR/PlugY.ini.tmp.XXXXXX" 2>/dev/null)"; then
+        if patch_plugy_ini "$GAME_DIR/PlugY.ini" "$tmp"; then
+          mv -f "$tmp" "$RELEASE_DIR/PlugY.ini"
+          say "seeded: release/PlugY.ini (patched)"
+        else
+          rm -f "$tmp"
+          warn "failed to patch $GAME_DIR/PlugY.ini"
+        fi
+      else
+        warn "failed to create temp file for PlugY.ini"
+      fi
     fi
   else
     warn "game/PlugY.ini missing; cannot seed release PlugY.ini"

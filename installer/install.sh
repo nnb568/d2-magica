@@ -61,22 +61,22 @@ case "$MODE" in
 esac
 
 find_ci() {
-  local dir="$1" name="$2" f
-  if [[ -f "$dir/$name" ]]; then
-    printf '%s\n' "$dir/$name"
-    return 0
+  local dir="$1" name="$2" f b
+  local want
+  if [[ -z "$dir" || -z "$name" || ! -d "$dir" ]]; then
+    return 1
   fi
-  local old_nullglob old_nocaseglob
-  old_nullglob="$(shopt -p nullglob || true)"
-  old_nocaseglob="$(shopt -p nocaseglob || true)"
-  shopt -s nullglob nocaseglob
-  local matches=("$dir"/"$name")
-  eval "$old_nullglob"
-  eval "$old_nocaseglob"
-  if ((${#matches[@]} > 0)); then
-    printf '%s\n' "${matches[0]}"
-    return 0
-  fi
+  want="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')"
+  for f in "$dir"/*; do
+    if [[ -f "$f" ]]; then
+      b="$(basename -- "$f")"
+      b="$(printf '%s' "$b" | tr '[:upper:]' '[:lower:]')"
+      if [[ "$b" == "$want" ]]; then
+        printf '%s\n' "$f"
+        return 0
+      fi
+    fi
+  done
   return 1
 }
 
@@ -138,19 +138,46 @@ confirm() {
   [[ "$ans" =~ ^[Yy]([Ee][Ss])?$ ]]
 }
 
-canon_path() {
+expand_tilde() {
   local p="$1"
-  if [[ "$p" == "~"* ]]; then
-    p="${p/#\~/$HOME}"
+  if [[ "$p" == "~" || "$p" == "~/"* ]]; then
+    p="$HOME${p#\~}"
   fi
-  if command -v realpath >/dev/null 2>&1; then
-    realpath -m -- "$p" 2>/dev/null && return 0
+  printf '%s\n' "$p"
+}
+
+canon_path() {
+  local p parent parent_resolved base
+  p="$(expand_tilde "$1")"
+  if command -v realpath >/dev/null 2>&1 && realpath -m -- "$p" 2>/dev/null; then
+    return 0
   fi
   if command -v python3 >/dev/null 2>&1; then
     python3 -c 'import os, sys; print(os.path.realpath(os.path.abspath(sys.argv[1])))' "$p"
     return 0
   fi
+  if [[ -e "$p" ]] && parent_resolved="$(cd -- "$p" 2>/dev/null && pwd -P)"; then
+    printf '%s\n' "$parent_resolved"
+    return 0
+  fi
+  base="$(basename -- "$p")"
+  parent="$(dirname -- "$p")"
+  if parent_resolved="$(cd -- "$parent" 2>/dev/null && pwd -P)"; then
+    if [[ "$parent_resolved" == "/" ]]; then
+      printf '/%s\n' "$base"
+    else
+      printf '%s/%s\n' "$parent_resolved" "$base"
+    fi
+    return 0
+  fi
   printf '%s\n' "$p"
+}
+
+paths_overlap() {
+  local a="${1%/}" b="${2%/}"
+  [[ -n "$a" ]] || a="/"
+  [[ -n "$b" ]] || b="/"
+  [[ "$a" == "$b" || "$a" == "$b"/* || "$b" == "$a"/* ]]
 }
 
 find_source() {
@@ -184,17 +211,15 @@ if [[ -z "$GAME_DIR" ]]; then
   read -r -p "Diablo II 1.13c game directory: " GAME_DIR
 fi
 [[ -n "$GAME_DIR" ]] || die "game directory is required"
-if [[ "$GAME_DIR" == "~"* ]]; then
-  GAME_DIR="${GAME_DIR/#\~/$HOME}"
-fi
+GAME_DIR="$(expand_tilde "$GAME_DIR")"
 if [[ ! -d "$GAME_DIR" ]]; then
   die "game directory not found: $GAME_DIR"
 fi
 GAME_DIR="$(cd -- "$GAME_DIR" && pwd -P)"
 
 for req in Game.exe D2Client.dll; do
-  if [[ ! -f "$GAME_DIR/$req" ]]; then
-    die "missing required game file: $GAME_DIR/$req"
+  if ! find_ci "$GAME_DIR" "$req" >/dev/null; then
+    die "missing required game file: $req in $GAME_DIR"
   fi
 done
 for req in d2exp.mpq Patch_D2.mpq; do
@@ -203,10 +228,11 @@ for req in d2exp.mpq Patch_D2.mpq; do
   fi
 done
 
+D2CLIENT_DLL="$(find_ci "$GAME_DIR" "D2Client.dll")"
 if ! command -v python3 >/dev/null 2>&1; then
   warn "python3 not available; skipping D2Client.dll 1.13c version check"
 else
-  if ! python3 - "$GAME_DIR/D2Client.dll" <<'PY'
+  if ! python3 - "$D2CLIENT_DLL" <<'PY'
 import sys
 data = open(sys.argv[1], "rb").read()
 needles = ("1, 0, 13, 60", "1.0.13.60", "1,0,13,60")
@@ -226,14 +252,20 @@ PY
 fi
 
 patch_plugy_ini() {
-  local ini="$1" mode="$2" tmp
+  local ini="$1" mode="$2" tmp dll2_present=0
   [[ -f "$ini" ]] || return 0
   if ((DRY_RUN)); then
     say "[dry-run] patch '$ini' (${mode})"
     return 0
   fi
-  tmp="${ini}.magicka.tmp.$$"
-  if ! awk -v mode="$mode" '
+  if grep -qiE '^[[:space:]]*dlltoload[0-9]+[[:space:]]*=.*magickamod\.dll' "$ini" 2>/dev/null; then
+    dll2_present=1
+  fi
+  if ! tmp="$(mktemp "${ini}.tmp.XXXXXX")"; then
+    warn "failed to create temporary file for $ini"
+    return 1
+  fi
+  if ! awk -v mode="$mode" -v already="$dll2_present" '
     function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
     function has_tok(val, target,   n, i, arr, t) {
       n = split(tolower(val), arr, /[ \t]+/)
@@ -247,7 +279,7 @@ patch_plugy_ini() {
       for (i = 1; i <= n; i++) {
         tok = trim(arr[i])
         gsub(/^"|"$/, "", tok)
-        if (tolower(tok) == "magickamod.dll") return 1
+        if (index(tolower(tok), "magickamod.dll") > 0) return 1
       }
       return 0
     }
@@ -272,7 +304,9 @@ patch_plugy_ini() {
     BEGIN {
       sec = ""
       have_cr = 0
-      found_dll = 0; found_param = 0; found_act = 0; found_path = 0
+      file_cr = ""
+      eol = "\n"
+      found_dll = already + 0; found_param = 0; found_act = 0; found_path = 0
       seen_general = 0; seen_launching = 0; seen_savepath = 0
     }
     {
@@ -280,7 +314,9 @@ patch_plugy_ini() {
       cr = (line ~ /\r$/) ? "\r" : ""
       sub(/\r$/, "", line)
       if (NR == 1) {
+        sub(/^\357\273\277/, "", line)
         file_cr = (cr == "\r") ? "\r" : ""
+        eol = (file_cr == "\r") ? "\r\n" : "\n"
       }
       t = trim(line)
       if (t ~ /^\[.*\]$/) {
@@ -288,7 +324,7 @@ patch_plugy_ini() {
         low = tolower(t)
         sec = ""
         if (low == "[general]") {
-          sec = "GENERAL"; found_dll = 0; seen_general = 1
+          sec = "GENERAL"; found_dll = already + 0; seen_general = 1
         } else if (low == "[launching]") {
           sec = "LAUNCHING"; found_param = 0; seen_launching = 1
         } else if (low == "[savepath]") {
@@ -297,21 +333,22 @@ patch_plugy_ini() {
         printf "%s%s\n", line, cr
         next
       }
-      if (sec == "GENERAL" && tolower(line) ~ /^[ \t]*dlltoload[ \t]*=/) {
-        if (!found_dll) {
-          orig = line
-          val = line
-          sub(/^[ \t]*[^=]*=[ \t]*/, "", val)
-          val = trim(val)
+      if (sec == "GENERAL" && tolower(line) ~ /^[ \t]*dlltoload[0-9]*[ \t]*=/) {
+        orig = line
+        val = line
+        sub(/^[ \t]*[^=]*=[ \t]*/, "", val)
+        val = trim(val)
+        if (has_magicka(val)) {
           found_dll = 1
-          if (!has_magicka(val)) {
-            newval = (val == "" ? "MagickaMod.dll" : val "|MagickaMod.dll")
-            printf "DllToLoad=%s%s\n", newval, cr
-          } else {
-            printf "%s%s\n", orig, cr
-          }
+          printf "%s%s\n", orig, cr
+        } else if (tolower(line) ~ /^[ \t]*dlltoload[0-9]+[ \t]*=/) {
+          printf "%s%s\n", orig, cr
+        } else if (!found_dll) {
+          found_dll = 1
+          newval = (val == "" ? "MagickaMod.dll" : val "|MagickaMod.dll")
+          printf "DllToLoad=%s%s\n", newval, cr
         } else {
-          printf "%s%s\n", line, cr
+          printf "%s%s\n", orig, cr
         }
         next
       }
@@ -360,13 +397,13 @@ patch_plugy_ini() {
     END {
       flush_section()
       if (!seen_general) {
-        printf "\n[GENERAL]%s\nDllToLoad=MagickaMod.dll%s\n", file_cr, file_cr
+        printf "%s[GENERAL]%sDllToLoad=MagickaMod.dll%s", eol, eol, eol
       }
       if (!seen_launching) {
-        printf "\n[LAUNCHING]%s\nParam=-direct -txt%s\n", file_cr, file_cr
+        printf "%s[LAUNCHING]%sParam=-direct -txt%s", eol, eol, eol
       }
       if (mode == "copy" && !seen_savepath) {
-        printf "\n[SAVEPATH]%s\nActiveSavePathChange=1%s\nSavePath=save\\%s\n", file_cr, file_cr, file_cr
+        printf "%s[SAVEPATH]%sActiveSavePathChange=1%sSavePath=save\\%s", eol, eol, eol, eol
       }
     }
   ' "$ini" > "$tmp"; then
@@ -417,14 +454,24 @@ install_release_files() {
 }
 
 install_copy_mode() {
-  local target canon_game canon_target d src_file name lname
+  local target canon_game canon_target canon_src d src_file name lname plugy_ini check_dir
   if [[ -z "$TARGET_DIR" ]]; then
     TARGET_DIR="$(dirname -- "$GAME_DIR")/Diablo II - Magicka"
   fi
   canon_game="$(canon_path "$GAME_DIR")"
   canon_target="$(canon_path "$TARGET_DIR")"
+  canon_src="$(canon_path "$SRC_ROOT")"
   if [[ "$canon_target" == "$canon_game" ]]; then
     die "copy target must not be the game directory (use --mode in-place)"
+  fi
+  if paths_overlap "$canon_target" "$canon_game"; then
+    die "copy target overlaps game directory: $canon_target"
+  fi
+  if paths_overlap "$canon_target" "$canon_src"; then
+    die "copy target overlaps installer source directory: $canon_target"
+  fi
+  if paths_overlap "$canon_game" "$canon_src"; then
+    die "game directory overlaps installer source directory: $GAME_DIR"
   fi
   target="$canon_target"
   TARGET_DIR="$target"
@@ -446,6 +493,12 @@ install_copy_mode() {
     lname="${name,,}"
     case "$lname" in
       magickamod.dll|*.log|*.dmp) continue ;;
+      plugy.ini|d2gl.ini|d2fps.ini|sgd2freeresolution.json|default.key)
+        if find_ci "$target" "$name" >/dev/null; then
+          continue
+        fi
+        copy_file "$src_file" "$target/$name"
+        ;;
       *.exe|*.dll|*.mpq|*.lng|*.ini|*.json|*.key)
         copy_file "$src_file" "$target/$name"
         ;;
@@ -460,11 +513,16 @@ install_copy_mode() {
 
   install_release_files "$target"
 
-  if [[ -f "$target/PlugY.ini" ]]; then
-    patch_plugy_ini "$target/PlugY.ini" "copy"
+  plugy_ini="$(find_ci "$target" "PlugY.ini" || true)"
+  if [[ -n "$plugy_ini" ]]; then
+    patch_plugy_ini "$plugy_ini" "copy"
   fi
 
-  if [[ ! -f "$target/PlugY.exe" || ! -f "$target/PlugY.ini" ]]; then
+  check_dir="$target"
+  if [[ ! -d "$check_dir" ]]; then
+    check_dir="$GAME_DIR"
+  fi
+  if ! find_ci "$check_dir" "PlugY.exe" >/dev/null || ! find_ci "$check_dir" "PlugY.ini" >/dev/null; then
     print_plugy_note "$target"
   fi
 
@@ -487,6 +545,24 @@ backup_in_place_file() {
   cp -p -- "$src" "$dst"
 }
 
+backup_in_place_tree() {
+  local target="$1" backup="$2" rel="$3" src dst
+  src="$target/$rel"
+  dst="$backup/$rel"
+  [[ -d "$src" ]] || return 0
+  if [[ -d "$dst" ]]; then
+    return 0
+  fi
+  if ((DRY_RUN)); then
+    say "[dry-run] backup tree '$src/' -> '$dst/'"
+    return 0
+  fi
+  mkdir -p -- "$(dirname -- "$dst")"
+  if ! cp -a --reflink=auto -- "$src" "$dst" 2>/dev/null; then
+    cp -a -- "$src" "$dst"
+  fi
+}
+
 write_uninstall_sh() {
   local target="$1" out="$target/uninstall_magicka.sh"
   if ((DRY_RUN)); then
@@ -499,12 +575,23 @@ set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BAK="$ROOT/.magicka_backup"
 if [[ -d "$BAK" ]]; then
+  if [[ -d "$BAK/data/global/CHARS" ]]; then
+    rm -rf -- "$ROOT/data/global/CHARS"
+  fi
   cp -a -- "$BAK/." "$ROOT/"
 fi
 if [[ ! -f "$BAK/MagickaMod.dll" ]]; then
   rm -f -- "$ROOT/MagickaMod.dll"
 fi
-rm -f -- "$ROOT/Play.bat" "$ROOT/play.sh" "$ROOT/icon.png"
+if [[ ! -f "$BAK/Play.bat" ]]; then
+  rm -f -- "$ROOT/Play.bat"
+fi
+if [[ ! -f "$BAK/play.sh" ]]; then
+  rm -f -- "$ROOT/play.sh"
+fi
+if [[ ! -f "$BAK/icon.png" ]]; then
+  rm -f -- "$ROOT/icon.png"
+fi
 for rel in \
   data/global/AnimData.d2 \
   data/global/excel/CharStats.txt \
@@ -516,8 +603,10 @@ for rel in \
     rm -f -- "$ROOT/$rel"
   fi
 done
+if [[ ! -d "$BAK/data/global/CHARS" ]]; then
+  rm -rf -- "$ROOT/data/global/CHARS"
+fi
 rm -rf -- \
-  "$ROOT/data/global/CHARS" \
   "$ROOT/data/global/missiles/magicka" \
   "$ROOT/data/global/sfx/magicka" \
   "$ROOT/data/global/ui/magicka"
@@ -536,34 +625,62 @@ EOF
 install_in_place_mode() {
   local target="$GAME_DIR"
   local backup="$target/.magicka_backup"
-  local f rel
+  local f rel plugy_ini plugy_ini_rel canon_src
   local txts=()
+
+  canon_src="$(canon_path "$SRC_ROOT")"
+  if paths_overlap "$target" "$canon_src"; then
+    die "in-place target overlaps installer source directory: $target"
+  fi
 
   say "mode: in-place"
   say "source: $SRC_ROOT"
   say "target: $target"
 
-  backup_in_place_file "$target" "$backup" "PlugY.ini"
-  backup_in_place_file "$target" "$backup" "MagickaMod.dll"
-  backup_in_place_file "$target" "$backup" "data/global/AnimData.d2"
-  if [[ -d "$target/data/global/excel" ]]; then
-    while IFS= read -r -d '' f; do
-      txts+=("$f")
-    done < <(find "$target/data/global/excel" -maxdepth 1 -type f -iname '*.txt' -print0 2>/dev/null)
+  plugy_ini="$(find_ci "$target" "PlugY.ini" || true)"
+  plugy_ini_rel=""
+  if [[ -n "$plugy_ini" ]]; then
+    plugy_ini_rel="${plugy_ini#"$target"/}"
   fi
-  if (( ${#txts[@]} > 0 )); then
-    for f in "${txts[@]}"; do
-      rel="${f#"$target"/}"
-      backup_in_place_file "$target" "$backup" "$rel"
-    done
+
+  if [[ -f "$backup/.initialized" ]]; then
+    say "existing backup found; skipping new backups"
+  else
+    if [[ -n "$plugy_ini_rel" ]]; then
+      backup_in_place_file "$target" "$backup" "$plugy_ini_rel"
+    fi
+    backup_in_place_file "$target" "$backup" "MagickaMod.dll"
+    backup_in_place_file "$target" "$backup" "Play.bat"
+    backup_in_place_file "$target" "$backup" "play.sh"
+    backup_in_place_file "$target" "$backup" "icon.png"
+    backup_in_place_file "$target" "$backup" "data/global/AnimData.d2"
+    backup_in_place_tree "$target" "$backup" "data/global/CHARS"
+    if [[ -d "$target/data/global/excel" ]]; then
+      while IFS= read -r -d '' f; do
+        txts+=("$f")
+      done < <(find "$target/data/global/excel" -maxdepth 1 -type f -iname '*.txt' -print0 2>/dev/null)
+    fi
+    if (( ${#txts[@]} > 0 )); then
+      for f in "${txts[@]}"; do
+        rel="${f#"$target"/}"
+        backup_in_place_file "$target" "$backup" "$rel"
+      done
+    fi
+    if ((DRY_RUN)); then
+      say "[dry-run] touch '$backup/.initialized'"
+    else
+      mkdir -p -- "$backup"
+      : > "$backup/.initialized"
+    fi
   fi
 
   install_release_files "$target"
 
-  if [[ -f "$target/PlugY.ini" ]]; then
-    patch_plugy_ini "$target/PlugY.ini" "in-place"
+  plugy_ini="$(find_ci "$target" "PlugY.ini" || true)"
+  if [[ -n "$plugy_ini" ]]; then
+    patch_plugy_ini "$plugy_ini" "in-place"
   fi
-  if [[ ! -f "$target/PlugY.exe" || ! -f "$target/PlugY.ini" ]]; then
+  if ! find_ci "$target" "PlugY.exe" >/dev/null || ! find_ci "$target" "PlugY.ini" >/dev/null; then
     print_plugy_note "$target"
   fi
 

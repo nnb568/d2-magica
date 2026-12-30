@@ -8,6 +8,7 @@
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -124,6 +125,12 @@ std::atomic<HWND> g_hwnd{nullptr};
 std::atomic<WNDPROC> g_original_wndproc{nullptr};
 HANDLE g_poll_thread = nullptr;
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_disabled{false};
+
+std::recursive_mutex g_state_mutex;
+std::mutex g_hook_mutex;
+std::mutex g_log_mutex;
+bool g_releasing_capture = false;
 
 // --- Diagnostics ------------------------------------------------------------
 
@@ -149,6 +156,7 @@ void log_line(const char* format, ...) {
     if (!kEnableInputTraceLog) {
         return;
     }
+    std::lock_guard<std::mutex> lock(g_log_mutex);
     static const std::string path = log_path();
     std::FILE* log = std::fopen(path.c_str(), "a");
     if (log == nullptr) {
@@ -441,8 +449,18 @@ bool push_cast_command(magicka::shared::CommandKind kind,
         g_has_live_target = true;
     }
 
-    const magicka::shared::CastCommand command{spell, magick, target_x, target_y,
-                                               has_target, kind};
+    magicka::shared::CastCommand command{spell, magick, target_x, target_y,
+                                         has_target, kind};
+    if (kind == magicka::shared::CommandKind::CastSpell ||
+        kind == magicka::shared::CommandKind::StartChannel ||
+        kind == magicka::shared::CommandKind::ImbueWeapon) {
+        const std::size_t slot_count =
+            std::min<std::size_t>(g_queue.Count(), ElementQueue::Capacity);
+        command.queueCount = static_cast<std::uint8_t>(slot_count);
+        for (std::size_t i = 0; i < slot_count; ++i) {
+            command.queueSlots[i] = g_queue.At(i);
+        }
+    }
     const bool enqueued = magicka::shared::cast_bridge().push_cast(command);
     log_line("CastBridge: source=%s kind=%u target=(%d,%d) hasTarget=%d "
              "enqueued=%d",
@@ -450,6 +468,21 @@ bool push_cast_command(magicka::shared::CommandKind kind,
              static_cast<int>(target_y), has_target ? 1 : 0,
              enqueued ? 1 : 0);
     return enqueued;
+}
+
+void release_capture_safe() {
+    const HWND hwnd = g_hwnd.load(std::memory_order_acquire);
+    if (hwnd == nullptr) {
+        return;
+    }
+    DWORD pid = 0;
+    const DWORD owner_tid = ::GetWindowThreadProcessId(hwnd, &pid);
+    if (owner_tid == 0 || owner_tid != ::GetCurrentThreadId()) {
+        return;
+    }
+    g_releasing_capture = true;
+    ::ReleaseCapture();
+    g_releasing_capture = false;
 }
 
 void cancel_active_cast(bool send_stop_channel) {
@@ -471,7 +504,7 @@ void cancel_active_cast(bool send_stop_channel) {
         log_line("Charge cancelled");
     }
     if (was_active) {
-        ::ReleaseCapture();
+        release_capture_safe();
     }
 }
 
@@ -515,12 +548,10 @@ void resolve_ui_mouse_coords(LPARAM lparam, int& mx, int& my) {
     my = GET_Y_LPARAM(lparam);
 }
 
-LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-    const WNDPROC orig = g_original_wndproc.load(std::memory_order_acquire);
-    if (orig == nullptr) {
-        return ::DefWindowProcA(hwnd, msg, wparam, lparam);
-    }
+LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
 
+LRESULT wnd_proc_impl(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
+                      WNDPROC orig) {
     const bool is_mouse_msg =
         (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK ||
          msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN ||
@@ -547,6 +578,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     }
 
     if (is_focus_msg) {
+        if (msg == WM_CAPTURECHANGED && g_releasing_capture) {
+            return ::CallWindowProcA(orig, hwnd, msg, wparam, lparam);
+        }
         g_wheel_visible = false;
         if (g_charging || g_channeling) {
             cancel_active_cast(true);
@@ -874,7 +908,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             g_charging = false;
             g_charge_start_ms = 0;
             g_charge_sound_played = false;
-            ::ReleaseCapture();
+            release_capture_safe();
             log_queue("Queue after cast", g_queue);
             publish_client_input();
             return 0;
@@ -892,7 +926,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             g_channeling = false;
             g_channel_start_ms = 0;
             g_channel_seen_active = false;
-            ::ReleaseCapture();
+            release_capture_safe();
             publish_client_input();
             return 0;
         }
@@ -1039,7 +1073,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         g_charge_start_ms = 0;
         g_charge_sound_played = false;
         if (was_active) {
-            ::ReleaseCapture();
+            release_capture_safe();
         }
 
         if (g_queue.Empty()) {
@@ -1073,7 +1107,33 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
     return ::CallWindowProcA(orig, hwnd, msg, wparam, lparam);
 }
 
-bool subclass(HWND hwnd) {
+LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (g_disabled.load(std::memory_order_acquire)) {
+        const WNDPROC orig = g_original_wndproc.load(std::memory_order_acquire);
+        return orig != nullptr
+                   ? ::CallWindowProcA(orig, hwnd, msg, wparam, lparam)
+                   : ::DefWindowProcA(hwnd, msg, wparam, lparam);
+    }
+    try {
+        std::lock_guard<std::recursive_mutex> lock(g_state_mutex);
+        const WNDPROC orig = g_original_wndproc.load(std::memory_order_acquire);
+        if (orig == nullptr) {
+            return ::DefWindowProcA(hwnd, msg, wparam, lparam);
+        }
+        return wnd_proc_impl(hwnd, msg, wparam, lparam, orig);
+    } catch (...) {
+        const WNDPROC orig = g_original_wndproc.load(std::memory_order_acquire);
+        return orig != nullptr
+                   ? ::CallWindowProcA(orig, hwnd, msg, wparam, lparam)
+                   : ::DefWindowProcA(hwnd, msg, wparam, lparam);
+    }
+}
+
+bool subclass_locked(HWND hwnd) {
+    if (g_stop.load(std::memory_order_acquire) ||
+        g_disabled.load(std::memory_order_acquire)) {
+        return false;
+    }
     if (g_original_wndproc.load(std::memory_order_acquire) != nullptr) {
         return true;
     }
@@ -1081,31 +1141,32 @@ bool subclass(HWND hwnd) {
         return false;
     }
 
-    const LONG current = ::GetWindowLongA(hwnd, GWL_WNDPROC);
-    if (current != 0) {
-        g_original_wndproc.store(reinterpret_cast<WNDPROC>(current),
-                                 std::memory_order_release);
-    }
-
+    std::lock_guard<std::recursive_mutex> state_lock(g_state_mutex);
     ::SetLastError(0);
     const LONG previous =
         ::SetWindowLongA(hwnd, GWL_WNDPROC, static_cast<LONG>(
             reinterpret_cast<LONG_PTR>(&wnd_proc)));
     if (previous == 0 && ::GetLastError() != 0) {
-        g_original_wndproc.store(nullptr, std::memory_order_release);
         log_line("InputHook: SetWindowLongA failed hwnd=0x%08X error=%lu",
                  static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(hwnd)),
                  static_cast<unsigned long>(::GetLastError()));
         return false;
     }
 
+    const WNDPROC prev = reinterpret_cast<WNDPROC>(previous);
+    if (prev != nullptr && prev != &wnd_proc) {
+        g_original_wndproc.store(prev, std::memory_order_release);
+    }
     g_hwnd.store(hwnd, std::memory_order_release);
-    g_original_wndproc.store(reinterpret_cast<WNDPROC>(previous),
-                             std::memory_order_release);
     log_line("InputHook: subclassed hwnd=0x%08X original=0x%08X",
              static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(hwnd)),
              static_cast<unsigned>(static_cast<std::uintptr_t>(previous)));
     return true;
+}
+
+bool subclass(HWND hwnd) {
+    std::lock_guard<std::mutex> lock(g_hook_mutex);
+    return subclass_locked(hwnd);
 }
 
 DWORD WINAPI poll_thread(LPVOID) {
@@ -1127,7 +1188,13 @@ ElementQueue& element_queue() {
     return g_queue;
 }
 
+ElementQueue element_queue_snapshot() {
+    std::lock_guard<std::recursive_mutex> lock(g_state_mutex);
+    return g_queue;
+}
+
 float current_charge_progress() {
+    std::lock_guard<std::recursive_mutex> lock(g_state_mutex);
     if (!g_charging) {
         return 0.0f;
     }
@@ -1140,6 +1207,7 @@ float current_charge_progress() {
 }
 
 void update_live_input_from_hud() {
+    std::lock_guard<std::recursive_mutex> lock(g_state_mutex);
     if (!in_game()) {
         return;
     }
@@ -1160,7 +1228,7 @@ void update_live_input_from_hud() {
         g_channeling = false;
         g_channel_start_ms = 0;
         g_channel_seen_active = false;
-        ::ReleaseCapture();
+        release_capture_safe();
     }
     if ((g_charging || g_channeling) && mouse_cast_blocked()) {
         cancel_active_cast(true);
@@ -1178,6 +1246,7 @@ void update_live_input_from_hud() {
 }
 
 void reset_input_state_on_exit() {
+    std::lock_guard<std::recursive_mutex> lock(g_state_mutex);
     cancel_active_cast(false);
     g_queue.Clear();
     g_cast_cd_until_ms = 0;
@@ -1193,14 +1262,16 @@ void reset_input_state_on_exit() {
 }
 
 void install_input_hook() {
+    std::lock_guard<std::mutex> lock(g_hook_mutex);
     if (g_poll_thread != nullptr ||
         g_original_wndproc.load(std::memory_order_acquire) != nullptr) {
         return;
     }
 
     g_stop.store(false, std::memory_order_release);
+    g_disabled.store(false, std::memory_order_release);
     const HWND hwnd = game_hwnd();
-    if (hwnd != nullptr && subclass(hwnd)) {
+    if (hwnd != nullptr && subclass_locked(hwnd)) {
         log_line("InputHook: attached immediately");
         return;
     }
@@ -1213,34 +1284,50 @@ void install_input_hook() {
     }
 }
 
-void uninstall_input_hook() {
+void uninstall_input_hook(bool process_terminating) {
+    g_disabled.store(true, std::memory_order_release);
     g_stop.store(true, std::memory_order_release);
-
-    if (g_charging || g_channeling) {
-        cancel_active_cast(false);
-        publish_client_input();
+    if (process_terminating) {
+        return;
     }
 
-    const WNDPROC orig = g_original_wndproc.exchange(nullptr, std::memory_order_acq_rel);
-    const HWND hwnd = g_hwnd.exchange(nullptr, std::memory_order_acq_rel);
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_state_mutex);
+        if (g_charging || g_channeling) {
+            cancel_active_cast(false);
+            publish_client_input();
+        }
+    }
+
+    HANDLE thread = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_hook_mutex);
+        thread = g_poll_thread;
+        g_poll_thread = nullptr;
+    }
+    if (thread != nullptr) {
+        ::WaitForSingleObject(thread, 500);
+        ::CloseHandle(thread);
+        log_line("InputHook: poll thread handle closed");
+    }
+
+    std::lock_guard<std::mutex> lock(g_hook_mutex);
+    const HWND hwnd = g_hwnd.load(std::memory_order_acquire);
+    const WNDPROC orig = g_original_wndproc.load(std::memory_order_acquire);
     if (orig != nullptr && hwnd != nullptr && ::IsWindow(hwnd) &&
         ::GetWindowLongA(hwnd, GWL_WNDPROC) ==
             static_cast<LONG>(reinterpret_cast<LONG_PTR>(&wnd_proc))) {
         ::SetWindowLongA(hwnd, GWL_WNDPROC,
                          static_cast<LONG>(reinterpret_cast<LONG_PTR>(orig)));
+        g_original_wndproc.store(nullptr, std::memory_order_release);
+        g_hwnd.store(nullptr, std::memory_order_release);
         log_line("InputHook: restored original WndProc hwnd=0x%08X",
                  static_cast<unsigned>(reinterpret_cast<std::uintptr_t>(hwnd)));
-    }
-
-    if (g_poll_thread != nullptr) {
-        ::WaitForSingleObject(g_poll_thread, 500);
-        ::CloseHandle(g_poll_thread);
-        g_poll_thread = nullptr;
-        log_line("InputHook: poll thread handle closed");
     }
 }
 
 MagickWheelSnapshot magick_wheel_snapshot(std::uint32_t now_ms) {
+    std::lock_guard<std::recursive_mutex> lock(g_state_mutex);
     MagickWheelSnapshot snap{};
     if (!g_wheel_visible) {
         return snap;

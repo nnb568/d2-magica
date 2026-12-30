@@ -489,9 +489,24 @@ def main(argv: list[str] | None = None) -> int:
             spec = json.loads(args.sprites_json.read_text(encoding="utf-8"))
             out_dir.mkdir(parents=True, exist_ok=True)
             for name, (x, y, w, h) in _sprite_items(spec):
+                if (
+                    not isinstance(name, str)
+                    or not name
+                    or name in (".", "..")
+                    or ".." in name
+                    or "/" in name
+                    or "\\" in name
+                    or "\x00" in name
+                    or Path(name).is_absolute()
+                    or (len(name) >= 2 and name[0].isalpha() and name[1] == ":")
+                ):
+                    raise XNBError(f"invalid sprite name {name!r}")
                 if x < 0 or y < 0 or w <= 0 or h <= 0 or x + w > image.width or y + h > image.height:
                     raise XNBError(f"sprite {name!r} rect is outside the image")
-                image.crop((x, y, x + w, y + h)).save(out_dir / f"{name}.png", "PNG")
+                target = (out_dir / f"{name}.png").resolve()
+                if not target.is_relative_to(out_dir.resolve()):
+                    raise XNBError(f"sprite {name!r} escapes output directory")
+                image.crop((x, y, x + w, y + h)).save(target, "PNG")
     except (OSError, XNBError, json.JSONDecodeError) as exc:
         print(f"xnb_tex_extract: {exc}", file=sys.stderr)
         return 1

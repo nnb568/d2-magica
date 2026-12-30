@@ -8,9 +8,9 @@ namespace magicka::client {
 // poll thread retries until they are.
 void install_hud_hook();
 
-// Stops the poll thread (without waiting), unloads the element cell file,
-// restores both patches and frees the trampolines. Safe to call from
-// DLL_PROCESS_DETACH (never blocks under the loader lock).
-void uninstall_hud_hook();
+// Stops the poll thread and restores patches when D2Client is still loaded.
+// Pass process_terminating = true from DLL_PROCESS_DETACH to return without
+// blocking or touching D2Client memory.
+void uninstall_hud_hook(bool process_terminating = false);
 
 } // namespace magicka::client

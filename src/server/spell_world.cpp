@@ -102,12 +102,12 @@ void read_unit_identity(const void* unit, std::uint8_t& unitType,
 }
 
 // Sum of every damage field Magicka can reduce (all fields are fixed point).
-std::int32_t positive_damage_total(const D2DamageStrc& damage) {
+std::int64_t positive_damage_total(const D2DamageStrc& damage) {
     const std::int32_t values[] = {
         damage.dwPhysDamage, damage.dwFireDamage, damage.dwBurnDamage,
         damage.dwLtngDamage, damage.dwMagDamage,  damage.dwColdDamage,
         damage.dwPoisDamage};
-    std::int32_t total = 0;
+    std::int64_t total = 0;
     for (std::int32_t value : values) {
         if (value > 0) {
             total += value;
@@ -357,6 +357,9 @@ StatusReaction apply_element_status(UnitMagickaState& st, Elements elements,
                 std::min(3.0f, st.caster.burningMagnitude + 1.0f);
             if (!HasStatus(before, StatusEffects::Burning)) {
                 st.burningDps = 60.0f * st.caster.burningDpsMultiplier;
+            } else {
+                st.burningDps = std::max(
+                    st.burningDps, 60.0f * st.caster.burningDpsMultiplier);
             }
         }
         if (element == Elements::Life && HasStatus(after, StatusEffects::Healing)) {
@@ -750,6 +753,11 @@ void revert_player_speed(void* player, std::uint32_t playerId) {
     g_lastAppliedVelocity.erase(playerId);
 }
 
+void clear_player_speed_tracking(std::uint32_t playerId) {
+    g_speedBaselines.erase(playerId);
+    g_lastAppliedVelocity.erase(playerId);
+}
+
 void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
                             D2DamageStrc* pDamage, bool bApplyResists) {
     (void)pGame;
@@ -766,11 +774,6 @@ void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
     const std::uint8_t defActNo = read_unit_act(pDefender);
 
     UnitMagickaState* st = find_unit_state(unitKey);
-    if (st == nullptr && unitType != 0) {
-        // Call sites that only know the numeric id still register states under
-        // the legacy type-0 key; fall back so monster statuses keep working.
-        st = find_unit_state(make_unit_key(0, unitId));
-    }
     if (!st) {
         return;
     }
@@ -780,7 +783,7 @@ void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
     // every shield/armor/ward reduction below must be mirrored into the total.
     class TotalSync {
     public:
-        TotalSync(D2DamageStrc* damage, std::int32_t before, bool active)
+        TotalSync(D2DamageStrc* damage, std::int64_t before, bool active)
             : damage_(damage), before_(before), active_(active) {}
         ~TotalSync() {
             if (!active_ || damage_ == nullptr || before_ <= 0) {
@@ -800,7 +803,7 @@ void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
 
     private:
         D2DamageStrc* damage_;
-        std::int32_t before_;
+        std::int64_t before_;
         bool active_;
     } totalSync(pDamage, positive_damage_total(*pDamage), !bApplyResists);
 
@@ -822,8 +825,15 @@ void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
                  : UpgradeProfile{};
     const auto scale_field = [](std::int32_t& value, float factor) {
         if (value > 0) {
-            value = static_cast<std::int32_t>(
-                std::lround(static_cast<float>(value) * factor));
+            const double scaled =
+                static_cast<double>(value) * static_cast<double>(factor);
+            if (!std::isfinite(scaled)) {
+                return;
+            }
+            const double clamped =
+                std::min(std::max(0.0, scaled),
+                         static_cast<double>(INT32_MAX));
+            value = static_cast<std::int32_t>(std::lround(clamped));
         }
     };
     if (isPlayer && pAttacker != pDefender && st->aegisBuffTimerSec > 0.0f) {
@@ -868,7 +878,7 @@ void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
         Point defPos{};
         Point attPos{};
         if (read_unit_pos(pDefender, defPos) && read_unit_pos(pAttacker, attPos)) {
-            std::int32_t totalFixedWorld = 0;
+            std::int64_t totalFixedWorld = 0;
             std::int32_t* worldFields[] = {
                 &pDamage->dwPhysDamage, &pDamage->dwFireDamage,
                 &pDamage->dwBurnDamage, &pDamage->dwLtngDamage,
@@ -1024,11 +1034,20 @@ void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
                          st->selfShieldType == ShieldSubtype::IcedEarthArmor;
 
     if (iced && st->iceArmorCount > 0) {
-        const float multiplier = 1.0f + static_cast<float>(st->iceArmorCount);
-        pDamage->dwFireDamage =
-            static_cast<std::int32_t>(static_cast<float>(pDamage->dwFireDamage) * multiplier);
-        pDamage->dwBurnDamage =
-            static_cast<std::int32_t>(static_cast<float>(pDamage->dwBurnDamage) * multiplier);
+        const double multiplier = 1.0 + static_cast<double>(st->iceArmorCount);
+        const auto double_fire = [multiplier](std::int32_t& value) {
+            const double scaled = static_cast<double>(value) * multiplier;
+            if (!std::isfinite(scaled)) {
+                value = 0;
+                return;
+            }
+            const double clamped =
+                std::min(std::max(0.0, scaled),
+                         static_cast<double>(INT32_MAX));
+            value = static_cast<std::int32_t>(std::lround(clamped));
+        };
+        double_fire(pDamage->dwFireDamage);
+        double_fire(pDamage->dwBurnDamage);
     }
     if (earthen && st->earthArmorCount > 0) {
         float factor = 1.0f - 0.15f * static_cast<float>(st->earthArmorCount);
@@ -1039,7 +1058,7 @@ void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
 
     bool fullyBlocked = false;
     if (st->shieldHp > 0.0f) {
-        std::int32_t totalFixed = 0;
+        std::int64_t totalFixed = 0;
         std::int32_t* fields[] = {
             &pDamage->dwPhysDamage, &pDamage->dwFireDamage, &pDamage->dwBurnDamage,
             &pDamage->dwLtngDamage, &pDamage->dwMagDamage,  &pDamage->dwColdDamage,

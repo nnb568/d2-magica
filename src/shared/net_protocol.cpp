@@ -170,14 +170,16 @@ std::int16_t clamp_i16(std::int32_t v) noexcept {
 
 std::uint16_t pack_u16_scaled(float v, float scale) noexcept {
     if (!std::isfinite(v) || v <= 0.0f) return 0u;
-    const float scaled = std::lround(v * scale);
-    return static_cast<std::uint16_t>(std::clamp(scaled, 0.0f, 65535.0f));
+    const double scaled = std::clamp(
+        static_cast<double>(v) * static_cast<double>(scale), 0.0, 65535.0);
+    return static_cast<std::uint16_t>(std::lround(scaled));
 }
 
 std::uint8_t pack_u8_scaled(float v, float scale) noexcept {
     if (!std::isfinite(v) || v <= 0.0f) return 0u;
-    const float scaled = std::lround(v * scale);
-    return static_cast<std::uint8_t>(std::clamp(scaled, 0.0f, 255.0f));
+    const double scaled = std::clamp(
+        static_cast<double>(v) * static_cast<double>(scale), 0.0, 255.0);
+    return static_cast<std::uint8_t>(std::lround(scaled));
 }
 
 void write_profile(Writer& w, const UpgradeProfile& p) {
@@ -187,11 +189,20 @@ void write_profile(Writer& w, const UpgradeProfile& p) {
     w.u64(p.unlockedMagicksMask);
 }
 
+constexpr std::uint64_t kValidMagickMask =
+    (std::uint64_t{1} << kMagickCount) - 1u;
+
 bool read_profile(Reader& r, UpgradeProfile& p) {
-    for (std::uint8_t& v : p.elementRanks) v = r.u8();
-    for (std::uint8_t& v : p.formRanks) v = r.u8();
-    for (std::uint8_t& v : p.passiveRanks) v = r.u8();
-    p.unlockedMagicksMask = r.u64();
+    for (std::uint8_t& v : p.elementRanks) {
+        v = std::min<std::uint8_t>(r.u8(), kMaxElementRank);
+    }
+    for (std::uint8_t& v : p.formRanks) {
+        v = std::min<std::uint8_t>(r.u8(), kMaxFormRank);
+    }
+    for (std::uint8_t& v : p.passiveRanks) {
+        v = std::min<std::uint8_t>(r.u8(), kMaxPassiveRank);
+    }
+    p.unlockedMagicksMask = r.u64() & kValidMagickMask;
     return r.ok();
 }
 
@@ -236,7 +247,7 @@ bool parse_envelope(const std::uint8_t* data, std::size_t len,
 
 Packet encode_c2s_cast_command(const shared::CastCommand& cmd) {
     const bool hasSpell = command_carries_spell(cmd.kind);
-    Writer w(kD2OpcodeC2S, MsgType::C2S_CastCommand, hasSpell ? 136u : 24u);
+    Writer w(kD2OpcodeC2S, MsgType::C2S_CastCommand, hasSpell ? 48u : 24u);
     w.u8(static_cast<std::uint8_t>(cmd.kind));
     std::uint8_t flags = 0u;
     if (cmd.hasTarget) flags |= 1u << 0;
@@ -251,33 +262,40 @@ Packet encode_c2s_cast_command(const shared::CastCommand& cmd) {
 
     if (hasSpell) {
         const SpellBlueprint& s = cmd.spell;
-        w.u8(static_cast<std::uint8_t>(s.type));
         w.u8(static_cast<std::uint8_t>(s.castType));
-        w.u8(static_cast<std::uint8_t>(s.shieldSubtype));
-        std::uint8_t sflags = 0u;
-        if (s.hitsAllies) sflags |= 1u << 0;
-        if (s.hitsCaster) sflags |= 1u << 1;
-        if (s.hasWard) sflags |= 1u << 2;
-        w.u8(sflags);
-        w.u16(static_cast<std::uint16_t>(s.elements));
-        w.u16(static_cast<std::uint16_t>(s.wardElements));
-        for (unsigned c : s.elementCounts) {
-            w.u8(static_cast<std::uint8_t>(std::min<unsigned>(c, 255u)));
+        const float charge = std::isfinite(s.charge)
+                                 ? std::clamp(s.charge, 0.0f, 1.0f)
+                                 : 0.0f;
+        w.f32(charge);
+
+        std::array<Elements, 5> slots{};
+        std::uint8_t slotCount = 0u;
+        const std::uint8_t cmdCount = std::min<std::uint8_t>(cmd.queueCount, 5u);
+        if (cmdCount > 0u) {
+            for (std::uint8_t i = 0; i < cmdCount; ++i) {
+                slots[slotCount++] = cmd.queueSlots[i];
+            }
+        } else {
+            static constexpr std::array<Elements, 11> kCanonical{{
+                Elements::Earth, Elements::Water, Elements::Cold,
+                Elements::Fire, Elements::Lightning, Elements::Arcane,
+                Elements::Life, Elements::Shield, Elements::Ice,
+                Elements::Steam, Elements::Poison}};
+            for (std::size_t i = 0;
+                 i < kCanonical.size() && slotCount < 5u; ++i) {
+                const unsigned remaining =
+                    static_cast<unsigned>(5u - slotCount);
+                const unsigned count =
+                    std::min<unsigned>(s.elementCounts[i], remaining);
+                for (unsigned k = 0; k < count; ++k) {
+                    slots[slotCount++] = kCanonical[i];
+                }
+            }
         }
-        for (float d : s.damageByElement) w.f32(d);
-        w.f32(s.charge);
-        w.f32(s.scaleAmount);
-        w.f32(s.blastSize);
-        w.f32(s.blastRadius);
-        w.f32(s.ttl);
-        w.f32(s.damage);
-        w.f32(s.force);
-        w.f32(s.mass);
-        w.f32(s.hitPoints);
-        w.f32(s.hitPointDecayPerSecond);
-        w.f32(s.statusDpsMultiplier);
-        w.u8(static_cast<std::uint8_t>(std::min<unsigned>(s.projectileCount, 255u)));
-        w.u8(static_cast<std::uint8_t>(std::min<unsigned>(s.mineCount, 255u)));
+        w.u8(slotCount);
+        for (std::uint8_t i = 0; i < slotCount; ++i) {
+            w.u16(static_cast<std::uint16_t>(slots[i]));
+        }
     }
     return w.finish();
 }
@@ -310,39 +328,32 @@ bool decode_c2s_cast_command(const std::uint8_t* body, std::size_t len,
     out.targetY = r.i32();
 
     if (hasSpell) {
-        SpellBlueprint& s = out.spell;
-        const std::uint8_t typeRaw = r.u8();
         const std::uint8_t castRaw = r.u8();
-        const std::uint8_t shieldRaw = r.u8();
-        if (typeRaw > static_cast<std::uint8_t>(SpellType::Spray) ||
-            castRaw > static_cast<std::uint8_t>(CastType::Weapon) ||
-            shieldRaw > static_cast<std::uint8_t>(ShieldSubtype::Storm)) {
+        if (castRaw > static_cast<std::uint8_t>(CastType::Weapon)) {
             return false;
         }
-        s.type = static_cast<SpellType>(typeRaw);
-        s.castType = static_cast<CastType>(castRaw);
-        s.shieldSubtype = static_cast<ShieldSubtype>(shieldRaw);
-        const std::uint8_t sflags = r.u8();
-        s.hitsAllies = (sflags & (1u << 0)) != 0u;
-        s.hitsCaster = (sflags & (1u << 1)) != 0u;
-        s.hasWard = (sflags & (1u << 2)) != 0u;
-        s.elements = static_cast<Elements>(r.u16() & 0x7FFu);
-        s.wardElements = static_cast<Elements>(r.u16() & 0x7FFu);
-        for (unsigned& c : s.elementCounts) c = r.u8();
-        for (float& d : s.damageByElement) d = r.f32();
-        s.charge = r.f32();
-        s.scaleAmount = r.f32();
-        s.blastSize = r.f32();
-        s.blastRadius = r.f32();
-        s.ttl = r.f32();
-        s.damage = r.f32();
-        s.force = r.f32();
-        s.mass = r.f32();
-        s.hitPoints = r.f32();
-        s.hitPointDecayPerSecond = r.f32();
-        s.statusDpsMultiplier = r.f32();
-        s.projectileCount = r.u8();
-        s.mineCount = r.u8();
+        const CastType castType = static_cast<CastType>(castRaw);
+        const float charge = std::clamp(r.f32(), 0.0f, 1.0f);
+        const std::uint8_t queueCount = r.u8();
+        if (queueCount > 5u) return false;
+
+        ElementQueue queue;
+        for (std::uint8_t i = 0; i < queueCount; ++i) {
+            const std::uint16_t raw = r.u16();
+            if (!r.ok()) return false;
+            const std::uint16_t bits = static_cast<std::uint16_t>(raw & 0x7FFu);
+            if (bits == 0u || bits > 0x400u || (bits & (bits - 1u)) != 0u) {
+                return false;
+            }
+            queue.TryAddToQueue(static_cast<Elements>(bits), nullptr);
+        }
+        if (!r.ok()) return false;
+        out.queueSlots.fill(Elements::None);
+        out.queueCount = 0u;
+        for (std::size_t i = 0; i < queue.Count() && i < 5u; ++i) {
+            out.queueSlots[out.queueCount++] = queue.At(i);
+        }
+        out.spell = EvaluateSpell(queue, castType, CasterState{}, charge);
     }
     return r.ok();
 }
@@ -661,7 +672,10 @@ bool decode_s2c_world_snapshot_part(
     outHdr.partIdx = r.u8();
     outHdr.partCount = r.u8();
     const std::uint8_t count = r.u8();
-    if (!r.ok() || outHdr.partCount == 0u || outHdr.partIdx >= outHdr.partCount) {
+    constexpr std::size_t kRecordSize = 19u;
+    if (!r.ok() || outHdr.partCount == 0u || outHdr.partCount > 8u ||
+        outHdr.partIdx >= outHdr.partCount ||
+        static_cast<std::size_t>(count) * kRecordSize > r.remaining()) {
         return false;
     }
     outPart.reserve(count);
@@ -814,8 +828,8 @@ bool decode_s2c_arc_events(const std::uint8_t* body, std::size_t len,
         a.colorRgb = r.u24();
         const std::int16_t startOff = r.i16();
         const std::uint16_t dur = r.u16();
-        a.startTickMs = static_cast<std::uint32_t>(
-            static_cast<std::int32_t>(clientNowMs) + static_cast<std::int32_t>(startOff));
+        a.startTickMs = clientNowMs +
+            static_cast<std::uint32_t>(static_cast<std::int32_t>(startOff));
         a.expiresTickMs = a.startTickMs + dur;
         a.elements = static_cast<Elements>(r.u16() & 0x7FFu);
         const std::uint8_t packed = r.u8();
@@ -891,8 +905,8 @@ bool decode_s2c_cast_effect_events(
         e.stackCount = r.u8();
         const std::int16_t startOff = r.i16();
         const std::uint16_t dur = r.u16();
-        e.startTickMs = static_cast<std::uint32_t>(
-            static_cast<std::int32_t>(clientNowMs) + static_cast<std::int32_t>(startOff));
+        e.startTickMs = clientNowMs +
+            static_cast<std::uint32_t>(static_cast<std::int32_t>(startOff));
         e.expiresTickMs = e.startTickMs + dur;
         e.seed = r.u24();
         if (!r.ok()) return false;
@@ -937,10 +951,10 @@ std::vector<Packet> encode_s2c_unit_statuses(
             const std::uint8_t shType =
                 static_cast<std::uint8_t>(static_cast<std::uint8_t>(u.shieldType) & 0x0Fu);
             const std::uint8_t shHp =
-                u.shieldHpRatio > 0.0f
-                    ? static_cast<std::uint8_t>(std::clamp(
-                          static_cast<int>(std::lround(u.shieldHpRatio * 15.0f)),
-                          1, 15))
+                std::isfinite(u.shieldHpRatio) && u.shieldHpRatio > 0.0f
+                    ? static_cast<std::uint8_t>(std::lround(std::clamp(
+                          static_cast<double>(u.shieldHpRatio) * 15.0, 1.0,
+                          15.0)))
                     : 0u;
             w.u8(static_cast<std::uint8_t>(shType | (shHp << 4u)));
         }
@@ -960,7 +974,10 @@ bool decode_s2c_unit_statuses_part(
     outHdr.partIdx = r.u8();
     outHdr.partCount = r.u8();
     const std::uint8_t count = r.u8();
-    if (!r.ok() || outHdr.partCount == 0u || outHdr.partIdx >= outHdr.partCount) {
+    constexpr std::size_t kRecordSize = 21u;
+    if (!r.ok() || outHdr.partCount == 0u || outHdr.partCount > 8u ||
+        outHdr.partIdx >= outHdr.partCount ||
+        static_cast<std::size_t>(count) * kRecordSize > r.remaining()) {
         return false;
     }
     outPart.reserve(count);
@@ -1014,6 +1031,7 @@ bool decode_s2c_sounds(const std::uint8_t* body, std::size_t len,
         ev.soundId = r.i16();
         ev.attachToPlayer = r.u8() != 0u;
         if (!r.ok()) return false;
+        if (ev.soundId <= 0 || ev.soundId > 4950) continue;
         out.push_back(ev);
     }
     return r.ok();

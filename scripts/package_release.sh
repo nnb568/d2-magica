@@ -69,6 +69,10 @@ done
 if [[ -z "$VERSION" ]]; then
   VERSION="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || echo v0.1.0)"
 fi
+if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ || "$VERSION" == *".."* || "$VERSION" == -* ]]; then
+  echo "error: invalid version: $VERSION" >&2
+  exit 2
+fi
 
 ASSETS="$ROOT/assets_d2/data/global"
 DLL="$ROOT/build/MagickaMod.dll"
@@ -88,7 +92,13 @@ run() {
 
 # 1. Native unit tests (no Wine / no D2 required).
 if ((!SKIP_TESTS)); then
-  TEST_BIN="${TMPDIR:-/tmp}/d2_magicka_test_core"
+  if ((DRY_RUN)); then
+    TEST_BIN="<test-tmpdir>/d2_magicka_test_core"
+  else
+    TEST_TMP="$(mktemp -d)"
+    trap 'rm -rf "$TEST_TMP"' EXIT
+    TEST_BIN="$TEST_TMP/d2_magicka_test_core"
+  fi
   run g++ -std=c++17 -O2 -I"$ROOT/src" \
     "$ROOT/src/core/magicka_core.cpp" \
     "$ROOT/src/core/upgrades.cpp" \
@@ -98,14 +108,15 @@ if ((!SKIP_TESTS)); then
     -o "$TEST_BIN"
   if ((!DRY_RUN)); then
     "$TEST_BIN"
-    rm -f "$TEST_BIN"
   fi
 fi
 
 # 2. Build the 32-bit Windows mod DLL via MinGW toolchain.
 if ((!NO_BUILD)); then
   if [[ ! -f "$ROOT/build/CMakeCache.txt" ]]; then
-    run cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw32-toolchain.cmake"
+    run cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ROOT/cmake/mingw32-toolchain.cmake"
+  elif ! grep -q '^CMAKE_BUILD_TYPE:STRING=Release$' "$ROOT/build/CMakeCache.txt"; then
+    run cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release
   fi
   run cmake --build "$ROOT/build" -j"$(nproc)"
 fi
@@ -136,13 +147,20 @@ for t in "${EXCEL_TABLES[@]}"; do
     exit 1
   fi
 done
-if compgen -G "$ASSETS/excel/*.bin" >/dev/null; then
+shopt -s nullglob
+BIN_CACHES=("$ASSETS/excel"/*.bin)
+shopt -u nullglob
+if ((${#BIN_CACHES[@]} > 0)); then
   echo "error: stale .bin Excel caches found in assets_d2/data/global/excel" >&2
   exit 1
 fi
 if [[ ! -f "$DLL" ]]; then
-  echo "error: missing build artifact: build/MagickaMod.dll" >&2
-  exit 1
+  if ((DRY_RUN && !NO_BUILD)); then
+    echo "[dry-run] note: build/MagickaMod.dll not present yet; build step would produce it"
+  else
+    echo "error: missing build artifact: build/MagickaMod.dll" >&2
+    exit 1
+  fi
 fi
 
 if ((DRY_RUN)); then

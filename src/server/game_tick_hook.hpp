@@ -29,7 +29,7 @@ struct ServerSpellCallbacks {
 
 void register_spell_callbacks(const ServerSpellCallbacks& callbacks);
 void install_game_tick_hook();
-void uninstall_game_tick_hook();
+void uninstall_game_tick_hook(bool process_terminating = false);
 void notify_client_exit_game();
 
 } // namespace magicka::server

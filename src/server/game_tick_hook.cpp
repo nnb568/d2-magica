@@ -56,6 +56,7 @@ std::atomic<std::uintptr_t> g_save_trampoline{0};
 std::atomic<std::uintptr_t> g_orig_update_clients{0};
 std::atomic<std::uintptr_t> g_hooked_base{0};
 std::atomic<bool> g_installed{false};
+std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_stop{false};
 HANDLE g_poll_thread = nullptr;
 
@@ -83,9 +84,15 @@ void reset_server_state(void* next_game) noexcept {
 }
 
 bool fits_rel32(std::uintptr_t from, std::uintptr_t to) noexcept {
+#if UINTPTR_MAX == 0xFFFFFFFFu
+    (void)from;
+    (void)to;
+    return true;
+#else
     const auto delta = static_cast<std::int64_t>(to) -
                        static_cast<std::int64_t>(from) - 5;
     return delta >= -2147483648LL && delta <= 2147483647LL;
+#endif
 }
 
 void store_rel32(std::uint8_t* out, std::uintptr_t from,
@@ -97,8 +104,7 @@ void store_rel32(std::uint8_t* out, std::uintptr_t from,
 
 void* build_trampoline(std::uintptr_t target) noexcept {
     auto* code = static_cast<std::uint8_t*>(::VirtualAlloc(
-        nullptr, kTrampolineSize, MEM_COMMIT | MEM_RESERVE,
-        PAGE_EXECUTE_READWRITE));
+        nullptr, kTrampolineSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (code == nullptr) {
         return nullptr;
     }
@@ -112,6 +118,12 @@ void* build_trampoline(std::uintptr_t target) noexcept {
     }
     code[kHookSize] = 0xE9;
     store_rel32(code + kHookSize + 1, jump_at, resume);
+    DWORD old_protect = 0;
+    if (!::VirtualProtect(code, kTrampolineSize, PAGE_EXECUTE_READ,
+                          &old_protect)) {
+        ::VirtualFree(code, 0, MEM_RELEASE);
+        return nullptr;
+    }
     ::FlushInstructionCache(::GetCurrentProcess(), code, kTrampolineSize);
     return code;
 }
@@ -149,11 +161,19 @@ extern "C" __attribute__((naked)) void* __cdecl magicka_call_get_server_unit(
 }
 
 extern "C" void __stdcall hook_save_game(void* pGame) {
-    upgrades::save_now();
+    try {
+        if (g_enabled.load(std::memory_order_acquire)) {
+            upgrades::save_now();
+        }
+    } catch (...) {
+    }
     const std::uintptr_t trampoline =
         g_save_trampoline.load(std::memory_order_acquire);
     if (trampoline != 0) {
-        d2::patcher::call_stdcall<void>(trampoline, pGame);
+        try {
+            d2::patcher::call_stdcall<void>(trampoline, pGame);
+        } catch (...) {
+        }
     }
 }
 
@@ -168,6 +188,9 @@ std::uint32_t read_u32(void* base, std::uintptr_t offset) noexcept {
 void resolve_server_clients(void* pGame, std::uintptr_t d2game_base,
                             std::vector<ServerClientInfo>& out) noexcept {
     out.clear();
+    if (d2game_base == 0) {
+        return;
+    }
     void* client = read_pointer(pGame, kGameClientList);
     for (std::size_t i = 0; client != nullptr && i < kClientWalkLimit; ++i) {
         if (read_u32(client, kClientState) == kClientInGame) {
@@ -221,49 +244,71 @@ void __cdecl magicka_server_tick_dispatch(void* pGame) {
         d2::patcher::call_stdcall<void>(original, pGame);
     }
 
-    magicka::net::ensure_server_net_hook_installed();
+    if (!g_enabled.load(std::memory_order_acquire)) {
+        return;
+    }
+    const std::uintptr_t base = g_hooked_base.load(std::memory_order_acquire);
+    if (base == 0) {
+        return;
+    }
 
-    const bool client_exit = magicka::shared::cast_bridge().consume_client_exit();
-    bool reset = client_exit;
-    {
-        std::lock_guard<std::mutex> lock(g_state_mutex);
-        if (g_last_game_ptr != pGame) {
-            reset = true;
+    try {
+        magicka::net::ensure_server_net_hook_installed();
+
+        const bool client_exit = magicka::shared::cast_bridge().consume_client_exit();
+        bool reset = client_exit;
+        {
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            if (g_last_game_ptr != pGame) {
+                reset = true;
+            }
+            if (reset) {
+                g_last_game_ptr = pGame;
+            }
         }
         if (reset) {
-            g_last_game_ptr = pGame;
+            magicka::net::server_clear_all_inboxes();
+            invoke_reset_callback();
         }
-    }
-    if (reset) {
-        magicka::net::server_clear_all_inboxes();
-        invoke_reset_callback();
-    }
-    if (pGame == nullptr) {
-        return;
-    }
+        if (pGame == nullptr) {
+            return;
+        }
 
-    const std::uintptr_t base = g_hooked_base.load(std::memory_order_acquire);
-    ServerTickContext context;
-    context.pGame = pGame;
-    resolve_server_clients(pGame, base, context.clients);
-    if (context.clients.empty()) {
-        return;
-    }
-    context.gameFrame = read_u32(pGame, kGameFrame);
-    context.tickMs = ::GetTickCount();
+        ServerTickContext context;
+        context.pGame = pGame;
+        resolve_server_clients(pGame, base, context.clients);
+        if (context.clients.empty()) {
+            return;
+        }
+        context.gameFrame = read_u32(pGame, kGameFrame);
+        context.tickMs = ::GetTickCount();
 
-    ServerSpellCallbacks callbacks;
-    {
-        std::lock_guard<std::mutex> lock(g_callbacks_mutex);
-        callbacks = g_callbacks;
-    }
+        ServerSpellCallbacks callbacks;
+        {
+            std::lock_guard<std::mutex> lock(g_callbacks_mutex);
+            callbacks = g_callbacks;
+        }
 
-    if (callbacks.on_tick != nullptr) {
-        try {
+        if (callbacks.on_tick != nullptr) {
             callbacks.on_tick(context);
-        } catch (...) {
         }
+    } catch (...) {
     }
+}
+
+bool tick_hook_intact(std::uintptr_t base) noexcept {
+    const std::uintptr_t tick_call =
+        base + d2::v113c::d2game::GameUpdateTickCall;
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(tick_call);
+    if (bytes[0] != 0xE8) {
+        return false;
+    }
+    std::int32_t displacement = 0;
+    std::memcpy(&displacement, bytes + 1, sizeof(displacement));
+    const std::uintptr_t target = static_cast<std::uintptr_t>(
+        static_cast<std::intptr_t>(tick_call + kHookSize) + displacement);
+    return target ==
+           reinterpret_cast<std::uintptr_t>(&magicka_server_tick_stub);
 }
 
 bool install_for_base(std::uintptr_t base) {
@@ -323,6 +368,7 @@ bool install_for_base(std::uintptr_t base) {
 
     g_patcher = std::move(patcher);
     g_installed.store(true, std::memory_order_release);
+    g_enabled.store(true, std::memory_order_release);
     return true;
 }
 
@@ -330,6 +376,7 @@ void abandon_unloaded_base() noexcept {
     // The module has already gone away; invoking MemoryPatcher's destructor
     // would write to the stale address. Retain its records and trampoline for
     // any thread that was already executing a hook.
+    g_enabled.store(false, std::memory_order_release);
     (void)g_patcher.release();
     g_save_trampoline.store(0, std::memory_order_release);
     g_orig_update_clients.store(0, std::memory_order_release);
@@ -341,15 +388,23 @@ void abandon_unloaded_base() noexcept {
 DWORD WINAPI poll_thread(LPVOID) {
     while (!g_stop.load(std::memory_order_acquire)) {
         if (g_hook_mutex.try_lock()) {
-            const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(
-                ::GetModuleHandleA("D2Game.dll"));
+            HMODULE mod = nullptr;
+            const bool present =
+                ::GetModuleHandleExA(0, "D2Game.dll", &mod) != 0 &&
+                mod != nullptr;
+            const std::uintptr_t base =
+                present ? reinterpret_cast<std::uintptr_t>(mod) : 0;
             const std::uintptr_t hooked =
                 g_hooked_base.load(std::memory_order_acquire);
-            if (hooked != 0 && hooked != base) {
+            if (hooked != 0 &&
+                (hooked != base || !tick_hook_intact(hooked))) {
                 abandon_unloaded_base();
             }
             if (base != 0 && !g_installed.load(std::memory_order_acquire)) {
                 (void)install_for_base(base);
+            }
+            if (present) {
+                ::FreeLibrary(mod);
             }
             g_hook_mutex.unlock();
         }
@@ -372,10 +427,11 @@ void install_game_tick_hook() {
 
     g_stop.store(false, std::memory_order_release);
     if (g_hook_mutex.try_lock()) {
-        const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(
-            ::GetModuleHandleA("D2Game.dll"));
-        if (base != 0) {
-            (void)install_for_base(base);
+        HMODULE mod = nullptr;
+        if (::GetModuleHandleExA(0, "D2Game.dll", &mod) != 0 &&
+            mod != nullptr) {
+            (void)install_for_base(reinterpret_cast<std::uintptr_t>(mod));
+            ::FreeLibrary(mod);
         }
         g_hook_mutex.unlock();
     }
@@ -383,30 +439,48 @@ void install_game_tick_hook() {
     g_poll_thread = ::CreateThread(nullptr, 0, &poll_thread, nullptr, 0, nullptr);
 }
 
-void uninstall_game_tick_hook() {
+void uninstall_game_tick_hook(bool process_terminating) {
+    g_enabled.store(false, std::memory_order_release);
     g_stop.store(true, std::memory_order_release);
-    if (g_poll_thread != nullptr) {
-        ::WaitForSingleObject(g_poll_thread, 2000);
-        ::CloseHandle(g_poll_thread);
+    if (process_terminating) {
+        return;
+    }
+
+    HANDLE thread = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_hook_mutex);
+        thread = g_poll_thread;
         g_poll_thread = nullptr;
+    }
+    if (thread != nullptr) {
+        ::WaitForSingleObject(thread, 2000);
+        ::CloseHandle(thread);
     }
 
     std::lock_guard<std::mutex> lock(g_hook_mutex);
-    const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(
-        ::GetModuleHandleA("D2Game.dll"));
+    HMODULE mod = nullptr;
+    const bool module_present =
+        ::GetModuleHandleExA(0, "D2Game.dll", &mod) != 0 && mod != nullptr;
+    const std::uintptr_t base =
+        module_present ? reinterpret_cast<std::uintptr_t>(mod) : 0;
     const std::uintptr_t hooked = g_hooked_base.load(std::memory_order_acquire);
-    if (g_patcher != nullptr && hooked != 0 && hooked == base) {
-        (void)g_patcher->restore_all();
-        g_patcher.reset();
-        const std::uintptr_t trampoline =
-            g_save_trampoline.exchange(0, std::memory_order_acq_rel);
-        if (trampoline != 0) {
-            // Keep executable memory alive for any save hook already in flight.
+    const bool same_module =
+        module_present && hooked != 0 && hooked == base;
+    if (g_patcher != nullptr) {
+        if (same_module) {
+            (void)g_patcher->restore_all();
+        } else {
+            g_patcher->abandon();
         }
-    } else if (g_patcher != nullptr) {
-        (void)g_patcher.release();
+        g_patcher.reset();
     }
-    g_orig_update_clients.store(0, std::memory_order_release);
+    if (module_present) {
+        ::FreeLibrary(mod);
+    }
+    if (!same_module) {
+        g_save_trampoline.store(0, std::memory_order_release);
+        g_orig_update_clients.store(0, std::memory_order_release);
+    }
     g_hooked_base.store(0, std::memory_order_release);
     g_installed.store(false, std::memory_order_release);
     reset_server_state(nullptr);

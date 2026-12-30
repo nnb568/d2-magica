@@ -114,10 +114,11 @@ inline void rasterize_barrier_tiles(
         return;
     }
 
-    const float r = spec.radius;
-    if (r <= 0.5f) {
+    float r = spec.radius;
+    if (!std::isfinite(r) || r <= 0.5f) {
         return;
     }
+    r = std::min(r, 32.0f);
     const float cx = static_cast<float>(spec.x);
     const float cy = static_cast<float>(spec.y);
 
@@ -320,8 +321,9 @@ struct D2RoomCollisionOps {
         return m;
     }
 
-    static bool resolve_fns(SetMaskFn& outSet, CheckMaskFn& outCheck,
-                            ResetMaskFn& outReset) noexcept {
+    // Caller must hold grid_mutex().
+    static bool resolve_fns_locked(SetMaskFn& outSet, CheckMaskFn& outCheck,
+                                   ResetMaskFn& outReset) noexcept {
         static HMODULE s_mod = nullptr;
         static SetMaskFn s_set = nullptr;
         static CheckMaskFn s_check = nullptr;
@@ -331,16 +333,22 @@ struct D2RoomCollisionOps {
             return false;
         }
         if (cur != s_mod) {
-            s_mod = cur;
-            s_set = reinterpret_cast<SetMaskFn>(reinterpret_cast<void*>(
+            SetMaskFn set = reinterpret_cast<SetMaskFn>(reinterpret_cast<void*>(
                 ::GetProcAddress(
                     cur, MAKEINTRESOURCEA(d2::v113c::d2common::SetCollisionMask))));
-            s_check = reinterpret_cast<CheckMaskFn>(reinterpret_cast<void*>(
+            CheckMaskFn check = reinterpret_cast<CheckMaskFn>(reinterpret_cast<void*>(
                 ::GetProcAddress(
                     cur, MAKEINTRESOURCEA(d2::v113c::d2common::CheckCollisionMask))));
-            s_reset = reinterpret_cast<ResetMaskFn>(reinterpret_cast<void*>(
+            ResetMaskFn reset = reinterpret_cast<ResetMaskFn>(reinterpret_cast<void*>(
                 ::GetProcAddress(
                     cur, MAKEINTRESOURCEA(d2::v113c::d2common::ResetCollisionMask))));
+            if (set == nullptr || check == nullptr || reset == nullptr) {
+                return false;
+            }
+            s_set = set;
+            s_check = check;
+            s_reset = reset;
+            s_mod = cur;
         }
         outSet = s_set;
         outCheck = s_check;
@@ -406,10 +414,10 @@ struct D2RoomCollisionOps {
         SetMaskFn setFn = nullptr;
         CheckMaskFn checkFn = nullptr;
         ResetMaskFn resetFn = nullptr;
-        if (!resolve_fns(setFn, checkFn, resetFn)) return 0u;
         void* room = find_covering_hint_room(hintRooms, actNo, x, y);
         if (room == nullptr) return 0u;
         std::lock_guard<std::mutex> lock(grid_mutex());
+        if (!resolve_fns_locked(setFn, checkFn, resetFn)) return 0u;
         return static_cast<std::uint16_t>(checkFn(room, x, y, mask) & 0xFFFFu);
     }
 
@@ -418,10 +426,10 @@ struct D2RoomCollisionOps {
         SetMaskFn setFn = nullptr;
         CheckMaskFn checkFn = nullptr;
         ResetMaskFn resetFn = nullptr;
-        if (!resolve_fns(setFn, checkFn, resetFn)) return;
         void* room = find_covering_hint_room(hintRooms, actNo, x, y);
         if (room == nullptr) return;
         std::lock_guard<std::mutex> lock(grid_mutex());
+        if (!resolve_fns_locked(setFn, checkFn, resetFn)) return;
         setFn(room, x, y, mask);
     }
 
@@ -430,10 +438,10 @@ struct D2RoomCollisionOps {
         SetMaskFn setFn = nullptr;
         CheckMaskFn checkFn = nullptr;
         ResetMaskFn resetFn = nullptr;
-        if (!resolve_fns(setFn, checkFn, resetFn)) return;
         void* room = find_covering_hint_room(hintRooms, actNo, x, y);
         if (room == nullptr) return;
         std::lock_guard<std::mutex> lock(grid_mutex());
+        if (!resolve_fns_locked(setFn, checkFn, resetFn)) return;
         resetFn(room, x, y, mask);
     }
 
@@ -446,8 +454,8 @@ struct D2RoomCollisionOps {
         SetMaskFn setFn = nullptr;
         CheckMaskFn checkFn = nullptr;
         ResetMaskFn resetFn = nullptr;
-        if (!resolve_fns(setFn, checkFn, resetFn)) return false;
         std::lock_guard<std::mutex> lock(grid_mutex());
+        if (!resolve_fns_locked(setFn, checkFn, resetFn)) return false;
         return (checkFn(covering, x, y, mask) & mask) == 0u;
     }
 };

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import random
 import subprocess
 import sys
@@ -59,7 +60,27 @@ ROCK1_XNB = EFFECTS_DIR / "rock01_0.xnb"
 
 DEFAULT_OUT_DIR = ROOT / "assets_d2/data/global/ui/magicka"
 DEFAULT_HEADER = ROOT / "src/shared/enemy_stone_sprites.hpp"
-DEFAULT_WORK_DIR = Path("/tmp/d2_magicka_enemy_stone")
+CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "d2-magica"
+
+
+def _secure_mkdir(path: Path) -> Path:
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
+    return path
+
+
+DEFAULT_WORK_DIR = CACHE_ROOT / "enemy_stone_vfx"
 
 
 def project_world_to_pixel(wx: float, wy: float, wz: float) -> tuple[float, float]:
@@ -77,7 +98,7 @@ def _prepare_rock_texture(work_dir: Path) -> Path:
     from PIL import Image, ImageFilter
     from export_wizard_model import load_texture
 
-    work_dir.mkdir(parents=True, exist_ok=True)
+    _secure_mkdir(work_dir)
     r0 = np.asarray(load_texture(ROCK0_XNB).convert("RGBA"), dtype=np.float32)
     r1 = np.asarray(load_texture(ROCK1_XNB).convert("RGBA"), dtype=np.float32)
     # Cool granite base with subtle warm sandstone veining (harmonizes with both

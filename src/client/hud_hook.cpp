@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_set>
 
@@ -56,6 +58,8 @@ std::string log_path() {
 
 void log_line(const char* format, ...) {
     static const std::string path = log_path();
+    static std::mutex log_mutex;
+    std::lock_guard<std::mutex> lock(log_mutex);
     std::FILE* log = std::fopen(path.c_str(), "a");
     if (log == nullptr) {
         return;
@@ -107,7 +111,9 @@ using DrawCellContextFn = void(__stdcall *)(const d2::v113c::CellContext*, DWORD
 
 // --- Hook state -------------------------------------------------------------
 
-d2::patcher::MemoryPatcher g_patcher;
+std::unique_ptr<d2::patcher::MemoryPatcher> g_patcher;
+std::mutex g_hook_mutex;
+std::atomic<std::uintptr_t> g_hooked_base{0};
 
 void* g_draw_trampoline = nullptr;
 void* g_exit_trampoline = nullptr;
@@ -115,19 +121,31 @@ void* g_exit_trampoline = nullptr;
 std::atomic<void*> g_elements_cell{nullptr};
 std::atomic<bool> g_load_attempted{false};
 
+std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_installing{false};
 std::atomic<bool> g_stop{false};
-std::atomic<int> g_active_draws{0};
+std::atomic<int> g_active_hooks{0};
 HANDLE g_poll_thread = nullptr;
+
+struct ActiveHookGuard {
+    ActiveHookGuard() noexcept {
+        g_active_hooks.fetch_add(1, std::memory_order_acq_rel);
+    }
+    ~ActiveHookGuard() noexcept {
+        g_active_hooks.fetch_sub(1, std::memory_order_acq_rel);
+    }
+};
 
 // --- D2 1.13c bindings ------------------------------------------------------
 
 std::uint32_t read_u32(std::uintptr_t addr) {
-    if (addr == 0) {
+    if (addr < 0x10000u) {
         return 0;
     }
-    return *reinterpret_cast<const volatile std::uint32_t*>(addr);
+    std::uint32_t value = 0;
+    std::memcpy(&value, reinterpret_cast<const void*>(addr), sizeof(value));
+    return value;
 }
 
 void* player_unit(const d2::v113c::Modules& modules) {
@@ -199,6 +217,9 @@ void unload_elements(const char* reason) {
 // --- Trampolines ------------------------------------------------------------
 
 bool fits_rel32(std::uintptr_t from, std::uintptr_t to) {
+    if constexpr (sizeof(std::uintptr_t) == 4) {
+        return true;
+    }
     const auto delta = static_cast<std::int64_t>(to) - static_cast<std::int64_t>(from) - 5;
     return delta >= -2147483648LL && delta <= 2147483647LL;
 }
@@ -230,14 +251,14 @@ void* allocate_near(std::uintptr_t target) {
             break;
         }
         void* mem = ::VirtualAlloc(reinterpret_cast<void*>(base - step), kTrampolineSize,
-                                   MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                                   MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (mem != nullptr) {
             return mem;
         }
     }
 
     return ::VirtualAlloc(nullptr, kTrampolineSize, MEM_COMMIT | MEM_RESERVE,
-                          PAGE_EXECUTE_READWRITE);
+                          PAGE_READWRITE);
 }
 
 // Copies the overwritten prologue bytes into fresh RWX memory and appends an
@@ -266,6 +287,14 @@ void* build_trampoline(std::uintptr_t target, std::size_t prologue_size) {
 
     code[prologue_size] = 0xE9;
     store_rel32(code + prologue_size + 1, jump_at, resume);
+
+    DWORD old_prot = 0;
+    if (!::VirtualProtect(mem, kTrampolineSize, PAGE_EXECUTE_READ, &old_prot)) {
+        log_line("HudHook: VirtualProtect trampoline failed error=%lu",
+                 static_cast<unsigned long>(::GetLastError()));
+        ::VirtualFree(mem, 0, MEM_RELEASE);
+        return nullptr;
+    }
     ::FlushInstructionCache(::GetCurrentProcess(), mem, prologue_size + 5);
     return mem;
 }
@@ -347,6 +376,11 @@ void ensure_elements_loaded(const d2::v113c::Modules& modules) {
     }
 
     void* cell = load_ui_image_usercall(fn, kElementsImagePath, 0);
+    if (!g_enabled.load(std::memory_order_acquire)) {
+        delete_cell_file(cell);
+        g_load_attempted.store(false, std::memory_order_release);
+        return;
+    }
     g_elements_cell.store(cell, std::memory_order_release);
     if (cell == nullptr) {
         log_line("HudHook: LoadUiImage_I(\"%s\") returned null", kElementsImagePath);
@@ -357,7 +391,7 @@ void ensure_elements_loaded(const d2::v113c::Modules& modules) {
 }
 
 void draw_element_queue(const d2::v113c::Modules& modules) {
-    const ElementQueue& queue = element_queue();
+    const ElementQueue queue = element_queue_snapshot();
     if (queue.Empty()) {
         return;
     }
@@ -579,7 +613,7 @@ void draw_magick_wheel(const d2::v113c::Modules& modules, unsigned width,
     void* cell = g_elements_cell.load(std::memory_order_acquire);
     if (cell != nullptr && draw_cell_fn != 0 && seq.length > 0) {
         const auto draw_cell = reinterpret_cast<DrawCellContextFn>(draw_cell_fn);
-        const ElementQueue& queue = element_queue();
+        const ElementQueue queue = element_queue_snapshot();
         const int strip_w = static_cast<int>(seq.length) * static_cast<int>(kIconWidth) +
                             static_cast<int>(seq.length - 1) * static_cast<int>(kIconGap);
         const int strip_x = left_x + (bar_w > strip_w ? (bar_w - strip_w) / 2 : 0);
@@ -959,10 +993,17 @@ void sync_player_velocity(const d2::v113c::Modules& modules, void* player,
 // --- Hooks ------------------------------------------------------------------
 
 void __stdcall draw_skill_tree_hook(void) {
-    const d2::v113c::Modules modules = d2::v113c::resolve_modules();
-    if (modules.d2client != 0 && modules.d2gfx != 0 &&
-        player_unit(modules) != nullptr && !ui_var_open(modules, kUiEscMenu)) {
-        upgrade_ui::draw_skill_tree(modules);
+    ActiveHookGuard guard;
+    try {
+        if (!g_enabled.load(std::memory_order_acquire)) {
+            return;
+        }
+        const d2::v113c::Modules modules = d2::v113c::resolve_modules();
+        if (modules.d2client != 0 && modules.d2gfx != 0 &&
+            player_unit(modules) != nullptr && !ui_var_open(modules, kUiEscMenu)) {
+            upgrade_ui::draw_skill_tree(modules);
+        }
+    } catch (...) {
     }
 }
 
@@ -1037,90 +1078,122 @@ void sync_client_barrier_collision(const d2::v113c::Modules& modules,
     g_client_barrier_coll.sync(specs, ops);
 }
 
-void clear_client_barrier_tracking() noexcept {
+void clear_client_barrier_tracking() {
+    // Reset stamped collision bits against the live player room when possible
+    // before dropping all tracking state.
+    const d2::v113c::Modules modules = d2::v113c::resolve_modules();
+    void* player = player_unit(modules);
+    if (player != nullptr && modules.d2common != 0) {
+        using GetRoomFn = void*(__stdcall*)(void*);
+        using GetLvlFn = std::uint32_t(__stdcall*)(void*);
+        HMODULE cur = reinterpret_cast<HMODULE>(modules.d2common);
+        const GetRoomFn get_room = reinterpret_cast<GetRoomFn>(reinterpret_cast<void*>(
+            ::GetProcAddress(
+                cur, MAKEINTRESOURCEA(d2::v113c::d2common::GetRoomFromUnit))));
+        const GetLvlFn get_lvl = reinterpret_cast<GetLvlFn>(reinterpret_cast<void*>(
+            ::GetProcAddress(
+                cur, MAKEINTRESOURCEA(d2::v113c::d2common::GetLevelIdFromRoom))));
+        void* room = get_room != nullptr ? get_room(player) : nullptr;
+        if (room != nullptr && get_lvl != nullptr) {
+            const std::uint8_t actNo = client_act_from_level_id(get_lvl(room));
+            shared::D2RoomCollisionOps ops;
+            ops.hintRooms.push_back({actNo, room});
+            const std::vector<shared::BarrierSpec> empty;
+            g_client_barrier_coll.sync(empty, ops);
+        }
+    }
     g_client_barrier_coll.clear_tracking_only();
     g_client_barrier_has_act = false;
+    g_client_barrier_act = 0u;
 }
 
 void __stdcall draw_game_ui_hook(void) {
-    struct ActiveDrawGuard {
-        ActiveDrawGuard() { g_active_draws.fetch_add(1, std::memory_order_acq_rel); }
-        ~ActiveDrawGuard() { g_active_draws.fetch_sub(1, std::memory_order_acq_rel); }
-    } guard;
+    ActiveHookGuard guard;
+    try {
+        if (g_draw_trampoline != nullptr) {
+            reinterpret_cast<DrawGameUiFn>(g_draw_trampoline)();
+        }
+        if (!g_enabled.load(std::memory_order_acquire)) {
+            return;
+        }
 
-    if (g_draw_trampoline != nullptr) {
-        reinterpret_cast<DrawGameUiFn>(g_draw_trampoline)();
-    }
+        const d2::v113c::Modules modules = d2::v113c::resolve_modules();
+        if (modules.d2client == 0 || modules.d2gfx == 0) {
+            return;
+        }
 
-    const d2::v113c::Modules modules = d2::v113c::resolve_modules();
-    if (modules.d2client == 0 || modules.d2gfx == 0) {
-        return;
-    }
+        void* player = player_unit(modules);
+        if (player == nullptr) {
+            return;
+        }
 
-    void* player = player_unit(modules);
-    if (player == nullptr) {
-        return;
-    }
+        const DWORD now_ms = ::GetTickCount();
+        shared::cast_bridge().set_d2_weather_raining(is_d2_raining(modules));
+        shared::cast_bridge().prune_expired_vfx(now_ms);
 
-    const DWORD now_ms = ::GetTickCount();
-    shared::cast_bridge().set_d2_weather_raining(is_d2_raining(modules));
-    shared::cast_bridge().prune_expired_vfx(now_ms);
+        if (ui_var_open(modules, kUiEscMenu)) {
+            net::client_on_frame(modules, player, now_ms);
+            sync_client_barrier_collision(modules, player, now_ms);
+            return;
+        }
+        if (player_is_dead(player)) {
+            update_live_input_from_hud();
+            net::client_on_frame(modules, player, now_ms);
+            sync_client_barrier_collision(modules, player, now_ms);
+            drain_and_play_sounds(modules, player);
+            clear_player_gfx_states(modules);
+            return;
+        }
 
-    if (ui_var_open(modules, kUiEscMenu)) {
-        net::client_on_frame(modules, player, now_ms);
-        sync_client_barrier_collision(modules, player, now_ms);
-        return;
-    }
-    if (player_is_dead(player)) {
         update_live_input_from_hud();
         net::client_on_frame(modules, player, now_ms);
         sync_client_barrier_collision(modules, player, now_ms);
+        ensure_elements_loaded(modules);
+
+        const shared::PlayerHudSnapshot hud = shared::cast_bridge().snapshot_hud();
+        const shared::ClientInputSnapshot input = shared::cast_bridge().snapshot_client_input();
+
         drain_and_play_sounds(modules, player);
-        clear_player_gfx_states(modules);
-        return;
+        sync_player_gfx_states(modules, player, hud, now_ms);
+        sync_enemy_stone_states(modules, player);
+        sync_player_velocity(modules, player, hud);
+
+        unsigned width = 0;
+        unsigned height = 0;
+        screen_size(modules, width, height);
+
+        const unsigned ypos = height > kIconRowBottomOffset ? height - kIconRowBottomOffset : 0;
+        const unsigned queue_top_y = ypos > 28 ? ypos - 28 : 0;
+
+        vfx::draw_world_vfx(modules, width, height, hud, input, now_ms);
+        draw_element_queue(modules);
+        vfx::draw_magicka_hud(modules, width, height, queue_top_y, hud, input, now_ms);
+        draw_magick_wheel(modules, width, height, hud, now_ms);
+    } catch (...) {
     }
-
-    update_live_input_from_hud();
-    net::client_on_frame(modules, player, now_ms);
-    sync_client_barrier_collision(modules, player, now_ms);
-    ensure_elements_loaded(modules);
-
-    const shared::PlayerHudSnapshot hud = shared::cast_bridge().snapshot_hud();
-    const shared::ClientInputSnapshot input = shared::cast_bridge().snapshot_client_input();
-
-    drain_and_play_sounds(modules, player);
-    sync_player_gfx_states(modules, player, hud, now_ms);
-    sync_enemy_stone_states(modules, player);
-    sync_player_velocity(modules, player, hud);
-
-    unsigned width = 0;
-    unsigned height = 0;
-    screen_size(modules, width, height);
-
-    const unsigned ypos = height > kIconRowBottomOffset ? height - kIconRowBottomOffset : 0;
-    const unsigned queue_top_y = ypos > 28 ? ypos - 28 : 0;
-
-    vfx::draw_world_vfx(modules, width, height, hud, input, now_ms);
-    draw_element_queue(modules);
-    vfx::draw_magicka_hud(modules, width, height, queue_top_y, hud, input, now_ms);
-    draw_magick_wheel(modules, width, height, hud, now_ms);
 }
 
 void __fastcall exit_game_hook(void) {
-    clear_client_barrier_tracking();
-    upgrade_ui::unload_sprites("exit game");
-    const d2::v113c::Modules exit_modules = d2::v113c::resolve_modules();
-    clear_player_gfx_states(exit_modules);
-    clear_enemy_stone_states(exit_modules);
-    g_last_synced_velocity = INT32_MIN;
-    reset_input_state_on_exit();
-    net::client_on_exit_game();
-    magicka::server::notify_client_exit_game();
-    unload_elements("exit game");
-    vfx::unload_sprites("exit game");
+    ActiveHookGuard guard;
+    try {
+        if (g_enabled.load(std::memory_order_acquire)) {
+            clear_client_barrier_tracking();
+            upgrade_ui::unload_sprites("exit game");
+            const d2::v113c::Modules exit_modules = d2::v113c::resolve_modules();
+            clear_player_gfx_states(exit_modules);
+            clear_enemy_stone_states(exit_modules);
+            g_last_synced_velocity = INT32_MIN;
+            reset_input_state_on_exit();
+            net::client_on_exit_game();
+            magicka::server::notify_client_exit_game();
+            unload_elements("exit game");
+            vfx::unload_sprites("exit game");
+        }
 
-    if (g_exit_trampoline != nullptr) {
-        reinterpret_cast<ExitGameFn>(g_exit_trampoline)();
+        if (g_exit_trampoline != nullptr) {
+            reinterpret_cast<ExitGameFn>(g_exit_trampoline)();
+        }
+    } catch (...) {
     }
 }
 
@@ -1129,6 +1202,11 @@ void __fastcall exit_game_hook(void) {
 enum class InstallResult { Installed, Waiting, Failed };
 
 InstallResult attempt_install() {
+    std::lock_guard<std::mutex> hook_lock(g_hook_mutex);
+    if (g_stop.load(std::memory_order_acquire)) {
+        return InstallResult::Failed;
+    }
+
     const d2::v113c::Modules modules = d2::v113c::resolve_modules();
     if (modules.d2client == 0 || modules.d2gfx == 0 || modules.d2cmp == 0) {
         return InstallResult::Waiting;
@@ -1185,31 +1263,37 @@ InstallResult attempt_install() {
         return InstallResult::Failed;
     }
 
-    if (!g_patcher.write_jmp(exit_game,
-                             reinterpret_cast<std::uintptr_t>(&exit_game_hook),
-                             kExitGamePrologueSize - 5)) {
+    if (!g_patcher) {
+        g_patcher = std::make_unique<d2::patcher::MemoryPatcher>();
+    }
+
+    if (!g_patcher->write_jmp(exit_game,
+                              reinterpret_cast<std::uintptr_t>(&exit_game_hook),
+                              kExitGamePrologueSize - 5)) {
         log_line("HudHook: patching D2CLIENT_ExitGame failed");
         release_trampolines();
         return InstallResult::Failed;
     }
 
-    if (!g_patcher.write_jmp(draw,
-                             reinterpret_cast<std::uintptr_t>(&draw_game_ui_hook))) {
+    if (!g_patcher->write_jmp(draw,
+                              reinterpret_cast<std::uintptr_t>(&draw_game_ui_hook))) {
         log_line("HudHook: patching D2CLIENT_DrawGameUI failed");
-        (void)g_patcher.restore_all();
+        (void)g_patcher->restore_all();
         release_trampolines();
         return InstallResult::Failed;
     }
 
-    if (!g_patcher.write_call(
+    if (!g_patcher->write_call(
             skill_tree_call,
             reinterpret_cast<std::uintptr_t>(&draw_skill_tree_hook))) {
         log_line("HudHook: patching D2CLIENT_DrawSkillTree CALL failed");
-        (void)g_patcher.restore_all();
+        (void)g_patcher->restore_all();
         release_trampolines();
         return InstallResult::Failed;
     }
 
+    g_hooked_base.store(modules.d2client, std::memory_order_release);
+    g_enabled.store(true, std::memory_order_release);
     g_installed.store(true, std::memory_order_release);
     log_line("HudHook: installed DrawGameUI trampoline=0x%08X ExitGame trampoline=0x%08X "
              "DrawSkillTree CALL=0x%08X",
@@ -1256,8 +1340,12 @@ DWORD WINAPI poll_thread(LPVOID) {
 } // namespace
 
 void install_hud_hook() {
-    if (g_installed.load(std::memory_order_acquire) || g_poll_thread != nullptr) {
-        return;
+    {
+        std::lock_guard<std::mutex> hook_lock(g_hook_mutex);
+        if (g_installed.load(std::memory_order_acquire) || g_poll_thread != nullptr) {
+            return;
+        }
+        g_stop.store(false, std::memory_order_release);
     }
 
     const InstallResult result = install_once();
@@ -1265,7 +1353,10 @@ void install_hud_hook() {
         return;
     }
 
-    g_stop.store(false, std::memory_order_release);
+    std::lock_guard<std::mutex> hook_lock(g_hook_mutex);
+    if (g_stop.load(std::memory_order_acquire) || g_poll_thread != nullptr) {
+        return;
+    }
     g_poll_thread = ::CreateThread(nullptr, 0, &poll_thread, nullptr, 0, nullptr);
     if (g_poll_thread == nullptr) {
         log_line("HudHook: CreateThread failed error=%lu",
@@ -1273,30 +1364,70 @@ void install_hud_hook() {
     }
 }
 
-void uninstall_hud_hook() {
+void uninstall_hud_hook(bool process_terminating) {
+    g_enabled.store(false, std::memory_order_release);
     g_stop.store(true, std::memory_order_release);
 
-    if (g_poll_thread != nullptr) {
-        ::WaitForSingleObject(g_poll_thread, 500);
-        ::CloseHandle(g_poll_thread);
-        g_poll_thread = nullptr;
+    if (process_terminating) {
+        // Leak the patcher so ~MemoryPatcher never writes into a possibly
+        // unloaded D2Client during DLL_PROCESS_DETACH.
+        if (g_patcher) {
+            g_patcher.release();
+        }
+        g_installed.store(false, std::memory_order_release);
+        return;
     }
 
-    (void)g_patcher.restore_all();
-    clear_client_barrier_tracking();
-    clear_player_gfx_states(d2::v113c::resolve_modules());
-    unload_elements("uninstall");
-    vfx::unload_sprites("uninstall");
-    upgrade_ui::unload_sprites("uninstall");
-    for (int waited = 0; waited < 200 && g_active_draws.load(std::memory_order_acquire) != 0;
+    HANDLE poll = nullptr;
+    {
+        std::lock_guard<std::mutex> hook_lock(g_hook_mutex);
+        poll = g_poll_thread;
+        g_poll_thread = nullptr;
+    }
+    if (poll != nullptr) {
+        ::WaitForSingleObject(poll, 500);
+        ::CloseHandle(poll);
+    }
+
+    {
+        std::lock_guard<std::mutex> hook_lock(g_hook_mutex);
+        if (g_patcher) {
+            HMODULE hMod = nullptr;
+            const bool loaded = ::GetModuleHandleExA(0, "D2Client.dll", &hMod) != 0;
+            const std::uintptr_t hooked_base =
+                g_hooked_base.load(std::memory_order_acquire);
+            const bool matches_base =
+                loaded && hMod != nullptr && hooked_base != 0 &&
+                reinterpret_cast<std::uintptr_t>(hMod) == hooked_base;
+            if (matches_base) {
+                (void)g_patcher->restore_all();
+            } else {
+                g_patcher->abandon();
+            }
+            if (loaded && hMod != nullptr) {
+                ::FreeLibrary(hMod);
+            }
+            g_patcher.reset();
+        }
+        g_hooked_base.store(0, std::memory_order_release);
+    }
+
+    for (int waited = 0;
+         waited < 200 && g_active_hooks.load(std::memory_order_acquire) != 0;
          waited += 10) {
         ::Sleep(10);
     }
-    if (g_active_draws.load(std::memory_order_acquire) == 0) {
-        release_trampolines();
-    } else {
-        log_line("HudHook: draw still active; skipping trampoline free");
+    if (g_active_hooks.load(std::memory_order_acquire) != 0) {
+        log_line("HudHook: hooks still active after teardown wait");
     }
+
+    clear_client_barrier_tracking();
+    const d2::v113c::Modules modules = d2::v113c::resolve_modules();
+    clear_player_gfx_states(modules);
+    clear_enemy_stone_states(modules);
+    unload_elements("uninstall");
+    vfx::unload_sprites("uninstall");
+    upgrade_ui::unload_sprites("uninstall");
     g_installed.store(false, std::memory_order_release);
 
     log_line("HudHook: uninstalled");

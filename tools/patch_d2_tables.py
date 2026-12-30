@@ -665,15 +665,26 @@ class Table:
 
     def encode(self):
         self.validate_rows()
+        for label, cells in [("header", self.header)] + [
+            (f"row {number}", row) for number, row in enumerate(self.rows, start=2)
+        ]:
+            for cell in cells:
+                if "\t" in cell or "\r" in cell or "\n" in cell:
+                    raise ValueError(
+                        f"{self.path}: {label} cell {cell!r} contains a tab or newline"
+                    )
         lines = ["\t".join(self.header)]
         lines.extend("\t".join(row) for row in self.rows)
         text = "\r\n".join(lines)
         if self.had_final_crlf:
             text += "\r\n"
         encoded = text.encode("latin1")
-        assert b"\n" not in encoded.replace(b"\r\n", b"")
-        assert b"\r" not in encoded.replace(b"\r\n", b"")
-        assert all(len(row) == len(self.header) for row in self.rows)
+        if b"\n" in encoded.replace(b"\r\n", b""):
+            raise ValueError(f"{self.path}: encoded table contains a bare LF")
+        if b"\r" in encoded.replace(b"\r\n", b""):
+            raise ValueError(f"{self.path}: encoded table contains a bare CR")
+        if not all(len(row) == len(self.header) for row in self.rows):
+            raise ValueError(f"{self.path}: row column count mismatch")
         return encoded
 
 
@@ -1022,12 +1033,12 @@ def main():
             monstats2_table,
             monstats_changed,
         ) = patch_directory(excel_dir)
-        for path, encoded in outputs.items():
-            if path.read_bytes() != encoded:
-                path.write_bytes(encoded)
         display_results(
             outputs, assignments, sound_counts, excel_dir, monstats_changed
         )
+        for path, encoded in outputs.items():
+            if path.read_bytes() != encoded:
+                path.write_bytes(encoded)
         header_text = build_header(dict(assignments), sound_id_map, state_id_map)
         header_path.parent.mkdir(parents=True, exist_ok=True)
         if not header_path.exists() or header_path.read_text(encoding="utf-8") != header_text:

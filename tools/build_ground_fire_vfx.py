@@ -88,13 +88,21 @@ def decode_blizzard_dcc_dir0(data: bytes) -> tuple[int, int, int, int, list[np.n
     Returns (width, height, pivot_x, pivot_y, frames) where each frame is a
     (height, width) uint8 array of original Diablo II palette indices.
     """
+    if len(data) < 15:
+        raise ValueError(f"truncated DCC header: {len(data)} bytes")
     sig, ver, ndirs, fpd, _tag, _final_sz = struct.unpack_from("<BBBiIi", data, 0)
     if sig != 0x74 or ver != 6 or ndirs < 1 or fpd < 1:
         raise ValueError(f"unsupported DCC header: sig={sig:#x} ver={ver} ndirs={ndirs} fpd={fpd}")
-
+    offsets_end = 15 + 4 * ndirs
+    if offsets_end > len(data):
+        raise ValueError(f"truncated DCC offset table: {ndirs} directions")
     offsets = list(struct.unpack_from(f"<{ndirs}I", data, 15))
     offset = offsets[0]
     end_offset = offsets[1] if ndirs > 1 else len(data)
+    if offset >= len(data) or end_offset > len(data):
+        raise ValueError(f"DCC offsets out of range: {offset}..{end_offset} (size {len(data)})")
+    if end_offset <= offset or (end_offset - offset) * 8 < 32:
+        raise ValueError(f"invalid DCC direction span: {offset}..{end_offset}")
     base_bit = offset * 8
     end_bit = end_offset * 8
     reader = dcc_codec._BitReader(data, base_bit + 32, end_bit - base_bit - 32)
@@ -174,6 +182,8 @@ def decode_blizzard_dcc_dir0(data: bytes) -> tuple[int, int, int, int, list[np.n
             px = rx0
             for cx, cw in enumerate(xcs):
                 slot = (by0 + cy) * nb_w + (bx0 + cx)
+                if not 0 <= slot < len(buf):
+                    raise ValueError(f"DCC cell slot out of range: {slot}")
                 prev = buf[slot]
                 is_eq = False
                 if prev is not None:
@@ -240,6 +250,13 @@ def decode_blizzard_dcc_dir0(data: bytes) -> tuple[int, int, int, int, list[np.n
                     mode = 1 if val[1] == val[2] else 2
                     picks = pcd.read_ints(cw * ch, mode)
                 lookup = np.asarray(val, dtype=np.int32)[picks]
+                if lookup.size and (
+                    int(lookup.min()) < 0 or int(lookup.max()) >= len(local_pal)
+                ):
+                    raise ValueError(
+                        f"DCC palette lookup out of range: "
+                        f"{int(lookup.min())}..{int(lookup.max())} (palette {len(local_pal)})"
+                    )
                 canvas[py : py + ch, px : px + cw] = local_pal[lookup].reshape(ch, cw)
         frame_grid = canvas[ry0 : ry0 + h, rx0 : rx0 + w]
         actual_rle = dcc_codec._dc6_rle_len(frame_grid)

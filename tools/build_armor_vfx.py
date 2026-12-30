@@ -64,7 +64,27 @@ MONSTER_FROZEN_COUNT = 4
 ELITE_STONE_COUNT = 8
 TOTAL_FROZEN_FRAMES = PLAYER_FROZEN_COUNT + MONSTER_FROZEN_COUNT + ELITE_STONE_COUNT  # 16
 
-WIZARD_GLB_DEFAULT = Path("/tmp/wizard_model/wizard.glb")
+CACHE_ROOT = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "d2-magica"
+
+
+def _secure_mkdir(path: Path) -> Path:
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for directory in reversed(missing):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
+    return path
+
+
+WIZARD_GLB_DEFAULT = CACHE_ROOT / "wizard_model" / "wizard.glb"
 EFFECTS_DIR = ROOT / "assets_raw/Content/Models/Effects"
 COMBINED_ARMOR_XNB = EFFECTS_DIR / "combined_armor.xnb"
 FROZEN_ICE_XNB = EFFECTS_DIR / "ice.xnb"
@@ -102,9 +122,10 @@ def _export_assets(work_dir: Path, wizard_glb: Path) -> tuple[Path, Path, Path, 
         load_texture,
     )
 
-    work_dir.mkdir(parents=True, exist_ok=True)
+    _secure_mkdir(work_dir)
 
     if not wizard_glb.is_file():
+        _secure_mkdir(wizard_glb.parent)
         print(f"Exporting wizard GLB -> {wizard_glb.parent}")
         subprocess.run(
             [sys.executable, str(TOOLS_DIR / "export_wizard_model.py"),
@@ -841,7 +862,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         argv = argv[argv.index("--") + 1:]
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--blender-worker", action="store_true", help=argparse.SUPPRESS)
-    p.add_argument("--work-dir", default="/tmp/armor_vfx")
+    p.add_argument("--work-dir", default=str(CACHE_ROOT / "armor_vfx"))
     p.add_argument("--wizard-glb", default=str(WIZARD_GLB_DEFAULT))
     p.add_argument("--out-dir", default=str(DEFAULT_OUT_DIR))
     p.add_argument("--header", default=str(DEFAULT_HEADER))

@@ -14,8 +14,9 @@ void install_damage_hook();
 // via an atomic base check when already hooked).
 void ensure_damage_hook_installed();
 
-// Restores the original prologue, frees the trampoline and stops the loader.
-void uninstall_damage_hook();
+// Restores the original prologue (unless process_terminating) and stops the
+// loader. The trampoline mapping is intentionally kept alive.
+void uninstall_damage_hook(bool process_terminating = false);
 
 } // namespace magicka::server
 

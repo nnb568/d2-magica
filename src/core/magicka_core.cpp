@@ -552,6 +552,10 @@ SpellBlueprint EvaluateSpell(const ElementQueue& queue, CastType castType,
             result.damageByElement[4] = ScaleAmount(130.0f, lightning);
             result.damageByElement[5] = arcane != 0 ? 225.0f : 0.0f;
             result.damageByElement[6] = life != 0 ? -600.0f : 0.0f;
+            if (fire != 0) result.damageByElement[3] = ScaleAmount(kBarrierDamage[3], fire);
+            if (cold != 0) result.damageByElement[2] = ScaleAmount(kDamage[2], cold);
+            if (steam != 0) result.damageByElement[9] = ScaleAmount(kBarrierDamage[9], steam);
+            if (poison != 0) result.damageByElement[10] = ScaleAmount(kBarrierDamage[10], poison);
         }
         result.hitsAllies = result.shieldSubtype == ShieldSubtype::Mines ||
                             result.shieldSubtype == ShieldSubtype::Barrier ||
@@ -593,7 +597,9 @@ SpellBlueprint EvaluateSpell(const ElementQueue& queue, CastType castType,
         const float arcaneBase = castType == CastType::Self ? kSelfDamage[5] : kDamage[5];
         const float lifeBase = castType == CastType::Self ? kSelfDamage[6] : kDamage[6];
         result.damageByElement[5] = arcane == 0 ? 0.0f
-            : arcaneBase * static_cast<float>(std::min(1u, arcane));
+            : arcaneBase * static_cast<float>(std::min(1u, arcane)) *
+                (castType == CastType::Self
+                    ? GetDamageMultiplierForStatus(caster.statuses, Elements::Arcane) : 1.0f);
         result.damageByElement[6] = life == 0 ? 0.0f
             : lifeBase * static_cast<float>(std::min(1u, life));
         if (castType != CastType::Self) result.damageByElement[4] *= 0.5f;
@@ -610,7 +616,8 @@ SpellBlueprint EvaluateSpell(const ElementQueue& queue, CastType castType,
     case SpellType::Lightning:
         if (castType == CastType::Self) {
             result.projectileCount = 1u;
-            result.damageByElement[4] = ScaleAmount(250.0f, lightning);
+            result.damageByElement[4] = ScaleAmount(250.0f, lightning) *
+                GetDamageMultiplierForStatus(caster.statuses, Elements::Lightning);
         } else {
             result.projectileCount = castType == CastType::Area ? 32u : 8u;
         }

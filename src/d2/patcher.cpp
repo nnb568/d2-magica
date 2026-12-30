@@ -15,7 +15,12 @@
 namespace d2::patcher {
 namespace {
 
-std::mutex g_records_mutex;
+// Immortal, function-local mutex so destructors running at process teardown
+// (across translation units) never lock an already-destroyed static mutex.
+std::mutex& records_mutex() noexcept {
+    static auto* m = new std::mutex();
+    return *m;
+}
 
 constexpr std::uint8_t kNop = 0x90;
 
@@ -53,6 +58,43 @@ void flush_code(std::uintptr_t addr, std::size_t len) noexcept {
     ::FlushInstructionCache(::GetCurrentProcess(), reinterpret_cast<const void*>(addr), len);
 }
 
+// Restores page protection on scope exit so exceptions can never leave code
+// pages permanently writable.
+struct PageProtGuard {
+    std::uintptr_t addr;
+    std::size_t len;
+    DWORD old_prot;
+
+    ~PageProtGuard() noexcept {
+        DWORD ignored = 0;
+        protect(addr, len, old_prot, ignored);
+    }
+};
+
+// Writes `len` bytes, atomically merging into the containing aligned 8-byte
+// block when it fits within a single page. Falls back to memcpy otherwise.
+void write_local_bytes(std::uintptr_t addr, const std::uint8_t* data,
+                       std::size_t len) noexcept {
+    const std::uintptr_t page_off = addr & static_cast<std::uintptr_t>(0xFFF);
+    const std::uintptr_t base = addr & ~static_cast<std::uintptr_t>(7);
+    const std::size_t off = static_cast<std::size_t>(addr - base);
+    if (len <= 8 && page_off + len <= 0x1000u && off + len <= 8u) {
+        auto* slot = reinterpret_cast<volatile LONG64*>(base);
+        LONG64 seen = ::InterlockedCompareExchange64(slot, 0, 0);
+        for (;;) {
+            std::uint64_t merged = static_cast<std::uint64_t>(seen);
+            std::memcpy(reinterpret_cast<std::uint8_t*>(&merged) + off, data, len);
+            const LONG64 desired = static_cast<LONG64>(merged);
+            const LONG64 prev = ::InterlockedCompareExchange64(slot, desired, seen);
+            if (prev == seen) {
+                return;
+            }
+            seen = prev;
+        }
+    }
+    std::memcpy(reinterpret_cast<void*>(addr), data, len);
+}
+
 } // namespace
 
 MemoryPatcher::~MemoryPatcher() { restore_all(); }
@@ -62,24 +104,27 @@ bool MemoryPatcher::write_bytes(std::uintptr_t addr, const std::uint8_t* data, s
         return false;
     }
 
-    std::lock_guard<std::mutex> lock(g_records_mutex);
+    std::lock_guard<std::mutex> lock(records_mutex());
+
+    // Allocate bookkeeping before changing page protection so failures in
+    // allocation cannot leave code pages writable.
+    records_.reserve(records_.size() + 1);
+    PatchRecord record;
+    record.address = addr;
+    record.original_bytes.resize(len);
+
     DWORD old_prot = 0;
     if (!protect(addr, len, PAGE_EXECUTE_READWRITE, old_prot)) {
         return false;
     }
+    PageProtGuard guard{addr, len, old_prot};
 
     // Record the original bytes before overwriting anything.
-    PatchRecord record;
-    record.address = addr;
-    record.original_bytes.resize(len);
     std::memcpy(record.original_bytes.data(), reinterpret_cast<const void*>(addr), len);
     records_.push_back(std::move(record));
 
-    std::memcpy(reinterpret_cast<void*>(addr), data, len);
+    write_local_bytes(addr, data, len);
     flush_code(addr, len);
-
-    DWORD ignored = 0;
-    protect(addr, len, old_prot, ignored);
     return true;
 }
 
@@ -100,7 +145,7 @@ bool MemoryPatcher::write_call(std::uintptr_t src, std::uintptr_t dst, std::size
 }
 
 bool MemoryPatcher::restore_all() {
-    std::lock_guard<std::mutex> lock(g_records_mutex);
+    std::lock_guard<std::mutex> lock(records_mutex());
     bool ok = true;
     while (!records_.empty()) {
         PatchRecord& record = records_.back();
@@ -108,11 +153,9 @@ bool MemoryPatcher::restore_all() {
 
         DWORD old_prot = 0;
         if (protect(record.address, len, PAGE_EXECUTE_READWRITE, old_prot)) {
-            std::memcpy(reinterpret_cast<void*>(record.address), record.original_bytes.data(), len);
+            PageProtGuard guard{record.address, len, old_prot};
+            write_local_bytes(record.address, record.original_bytes.data(), len);
             flush_code(record.address, len);
-
-            DWORD ignored = 0;
-            protect(record.address, len, old_prot, ignored);
         } else {
             ok = false;
         }
@@ -121,8 +164,13 @@ bool MemoryPatcher::restore_all() {
     return ok;
 }
 
+void MemoryPatcher::abandon() noexcept {
+    std::lock_guard<std::mutex> lock(records_mutex());
+    records_.clear();
+}
+
 std::size_t MemoryPatcher::patch_count() const noexcept {
-    std::lock_guard<std::mutex> lock(g_records_mutex);
+    std::lock_guard<std::mutex> lock(records_mutex());
     return records_.size();
 }
 

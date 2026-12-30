@@ -177,6 +177,7 @@ void update_player_speed(void* player, std::uint32_t playerId,
                          std::uint8_t queueCount);
 bool get_last_target_velocity(std::uint32_t playerId, std::int32_t& out);
 void revert_player_speed(void* player, std::uint32_t playerId);
+void clear_player_speed_tracking(std::uint32_t playerId);
 
 void filter_incoming_damage(void* pGame, void* pAttacker, void* pDefender,
                             D2DamageStrc* pDamage, bool bApplyResists = true);

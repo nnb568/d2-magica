@@ -13,6 +13,7 @@ Two operating modes:
 
 import argparse
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -396,7 +397,8 @@ def generate_dccs(settings, out_data, listfile_entries, manifest):
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(
         description="Pack wizard renders into D2 DCC/COF/AnimData assets.")
-    ap.add_argument("--renders-dir", default="/tmp/wizard_renders",
+    ap.add_argument("--renders-dir",
+                    default=str(Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "d2-magica" / "wizard_renders"),
                     help="directory with rendered PNG frames + manifest")
     ap.add_argument("--out-data", default="assets_d2/data",
                     help="output data directory")

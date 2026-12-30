@@ -25,10 +25,15 @@ void install_input_hook();
 
 // Removes the subclass and stops the HWND polling thread. Safe to call from
 // DLL_PROCESS_DETACH (never blocks under the loader lock).
-void uninstall_input_hook();
+// Pass process_terminating = true from DllMain DLL_PROCESS_DETACH to return
+// immediately without joining threads or touching the loader lock.
+void uninstall_input_hook(bool process_terminating = false);
 
 // Shared element queue populated by keyboard input and consumed by casts.
 ElementQueue& element_queue();
+
+// Thread-safe copy of the element queue for cross-thread readers.
+ElementQueue element_queue_snapshot();
 
 // 0..1 progress of the RMB hold-to-charge (saturates after ~1.2 s). Returns 0
 // while not charging. Cheap enough to sample every draw frame.

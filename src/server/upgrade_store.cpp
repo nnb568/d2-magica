@@ -53,6 +53,7 @@ struct PlayerStoreState {
     std::uint8_t playerLevel = 1;
     std::uint32_t unspentPoints = 0;
     std::uint32_t lastRefreshFrame = 0;
+    bool initialized = false;
     bool loaded = false;
     bool hasRefreshFrame = false;
     bool netDirty = false;
@@ -86,10 +87,10 @@ bool is_allowed_name_char(unsigned char c) noexcept {
 }
 
 std::string player_name(void* player) {
-    if (player == nullptr) return "_default";
+    if (player == nullptr) return "char";
     auto* bytes = static_cast<std::uint8_t*>(player);
     void* playerData = *reinterpret_cast<void**>(bytes + 0x14);
-    if (playerData == nullptr) return "_default";
+    if (playerData == nullptr) return "char";
 
     const auto* name = static_cast<const unsigned char*>(playerData);
     std::string result;
@@ -99,13 +100,14 @@ std::string player_name(void* player) {
             result.push_back(static_cast<char>(name[i]));
         }
     }
-    return result.empty() ? "_default" : result;
+    return result.empty() ? "char" : result;
 }
 
 // Clamps a client-supplied profile against rank limits, level requirements,
 // and maximum earnable skill points so corrupted/tampered packets stay safe.
 UpgradeProfile sanitize_client_profile(const UpgradeProfile& raw,
-                                       std::uint8_t playerLevel) {
+                                       std::uint8_t playerLevel,
+                                       std::uint32_t unspentPoints) {
     UpgradeProfile clean{};
     for (std::size_t i = 0; i < clean.elementRanks.size(); ++i) {
         clean.elementRanks[i] = std::min(raw.elementRanks[i], kMaxElementRank);
@@ -132,10 +134,13 @@ UpgradeProfile sanitize_client_profile(const UpgradeProfile& raw,
     clean.unlockedMagicksMask = mask;
 
     const std::uint32_t maxEarned =
-        static_cast<std::uint32_t>(playerLevel - 1u) + 12u;
-    if (TotalSpentPoints(clean) > maxEarned) {
+        static_cast<std::uint32_t>(std::max<std::uint8_t>(1, playerLevel) - 1u) +
+        12u;
+    const std::uint32_t spendCap =
+        maxEarned - std::min(maxEarned, unspentPoints);
+    if (TotalSpentPoints(clean) > spendCap) {
         // Trim excess points deterministically if level/points mismatch.
-        std::uint32_t excess = TotalSpentPoints(clean) - maxEarned;
+        std::uint32_t excess = TotalSpentPoints(clean) - spendCap;
         for (std::size_t i = clean.passiveRanks.size(); i > 0 && excess > 0; --i) {
             const std::uint32_t cut =
                 std::min<std::uint32_t>(clean.passiveRanks[i - 1], excess);
@@ -229,8 +234,9 @@ void ensure_loaded_locked(std::uint32_t playerId, void* player,
     if (player == nullptr || playerId == 0u) return;
     auto& current = store_map()[playerId];
     const std::string name = player_name(player);
-    if (current.charName.empty() || name != current.charName) {
+    if (!current.initialized || name != current.charName) {
         current = PlayerStoreState{};
+        current.initialized = true;
         current.charName = name;
         refresh_stats(player, gameFrame, current);
         // Wait for C2S_ProfileHello from the owning client before setting
@@ -256,9 +262,16 @@ void apply_client_hello(std::uint32_t playerId, void* player,
     if (player == nullptr || playerId == 0u) return;
     std::lock_guard<std::mutex> lock(state_mutex());
     auto& current = store_map()[playerId];
-    current.charName = player_name(player);
+    if (current.loaded) return;
+    const std::string name = player_name(player);
+    if (!current.initialized || name != current.charName) {
+        current = PlayerStoreState{};
+        current.initialized = true;
+        current.charName = name;
+    }
     refresh_stats(player, gameFrame, current);
-    current.profile = sanitize_client_profile(clientProfile, current.playerLevel);
+    current.profile = sanitize_client_profile(clientProfile, current.playerLevel,
+                                              current.unspentPoints);
     current.loaded = true;
     current.netDirty = true;
 }
@@ -282,6 +295,13 @@ bool try_allocate(std::uint32_t playerId, void* player, UpgradeCategory cat,
     UpgradeProfile updated = current.profile;
     if (!ApplyUpgradeAllocation(updated, cat, index, current.playerLevel,
                                 current.unspentPoints)) {
+        return false;
+    }
+    const std::uint32_t maxEarned =
+        static_cast<std::uint32_t>(
+            std::max<std::uint8_t>(1, current.playerLevel) - 1u) +
+        12u;
+    if (TotalSpentPoints(updated) > maxEarned) {
         return false;
     }
     stat_functions().add(player, kStatNewSkills, -1, 0);

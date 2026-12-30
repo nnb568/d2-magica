@@ -44,6 +44,8 @@ struct CastCommand {
     CommandKind kind = CommandKind::CastSpell;
     UpgradeCategory upgradeCategory = UpgradeCategory::Element;
     std::uint8_t upgradeIndex = 0;
+    std::array<Elements, 5> queueSlots{};
+    std::uint8_t queueCount = 0;
 };
 
 struct UpgradeSnapshot {
@@ -262,12 +264,31 @@ public:
         std::lock_guard<std::mutex> lock(command_mutex_);
         if (command_count_ >= kCommandCapacity) {
             if (command.kind == CommandKind::StopChannel) {
-                stop_channel_flag_.store(true, std::memory_order_release);
+                std::size_t victim = command_count_;
+                for (std::size_t i = 0; i < command_count_; ++i) {
+                    const std::size_t idx = (command_head_ + i) % kCommandCapacity;
+                    if (commands_[idx].kind != CommandKind::StopChannel) {
+                        victim = i;
+                        break;
+                    }
+                }
+                if (victim < command_count_) {
+                    for (std::size_t i = victim; i + 1 < command_count_; ++i) {
+                        commands_[(command_head_ + i) % kCommandCapacity] =
+                            commands_[(command_head_ + i + 1) % kCommandCapacity];
+                    }
+                    commands_[(command_head_ + command_count_ - 1) %
+                              kCommandCapacity] = command;
+                    return true;
+                }
             }
             return false;
         }
         commands_[(command_head_ + command_count_) % kCommandCapacity] = command;
         ++command_count_;
+        if (command.kind == CommandKind::StartChannel) {
+            stop_channel_flag_.store(false, std::memory_order_release);
+        }
         return true;
     }
 
@@ -295,6 +316,7 @@ public:
         std::lock_guard<std::mutex> lock(command_mutex_);
         command_head_ = 0;
         command_count_ = 0;
+        stop_channel_flag_.store(false, std::memory_order_release);
     }
 
     // Replaces the active beam set, keeping the newest kBeamCapacity entries.

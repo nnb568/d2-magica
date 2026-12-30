@@ -1,11 +1,18 @@
 #include "server/damage_hook.hpp"
 
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 #include "d2/d2_113c.hpp"
 #include "d2/patcher.hpp"
@@ -15,7 +22,8 @@
 extern "C" {
 extern void* g_magicka_damage_trampoline;
 void __cdecl magicka_damage_hook_dispatch(void* pGame, void* pAttacker,
-                                           void* pDefender, bool bApplyResists,
+                                           void* pDefender,
+                                           std::uint32_t bApplyResists,
                                            D2DamageStrc* pDamage);
 __attribute__((naked)) void magicka_damage_hook_naked();
 }
@@ -46,36 +54,16 @@ constexpr std::size_t kTrampolineSize = 64;
 
 std::mutex g_hook_mutex;
 std::atomic<bool> g_stop{false};
+std::atomic<bool> g_enabled{false};
 std::atomic<bool> g_installed{false};
 std::atomic<std::uintptr_t> g_installed_base{0};
-std::atomic<int> g_active_calls{0};
+std::atomic<std::uintptr_t> g_target{0};
 HANDLE g_poll_thread = nullptr;
-std::uintptr_t g_target = 0;
+d2::patcher::MemoryPatcher* g_damage_patcher = nullptr;
+// Trampolines are never freed: D2Game.dll may still be executing one.
+std::vector<void*> g_retired_trampolines;
 
 bool try_install_locked();
-
-// Increments while the hook dispatch is running so the trampoline is never
-// freed underneath an in-flight call.
-struct ActiveCallGuard {
-    ActiveCallGuard() { g_active_calls.fetch_add(1, std::memory_order_acq_rel); }
-    ~ActiveCallGuard() { g_active_calls.fetch_sub(1, std::memory_order_acq_rel); }
-    ActiveCallGuard(const ActiveCallGuard&) = delete;
-    ActiveCallGuard& operator=(const ActiveCallGuard&) = delete;
-};
-
-bool write_protected_bytes(std::uintptr_t addr, const std::uint8_t* data,
-                           std::size_t len) {
-    DWORD old_protect = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(addr), len,
-                        PAGE_EXECUTE_READWRITE, &old_protect)) {
-        return false;
-    }
-    std::memcpy(reinterpret_cast<void*>(addr), data, len);
-    DWORD ignored = 0;
-    VirtualProtect(reinterpret_cast<void*>(addr), len, old_protect, &ignored);
-    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(addr), len);
-    return true;
-}
 
 void log_line(const char* message) {
     OutputDebugStringA("[magicka] damage_hook: ");
@@ -83,25 +71,19 @@ void log_line(const char* message) {
     OutputDebugStringA("\n");
 }
 
-void free_trampoline_safely() {
-    if (g_magicka_damage_trampoline == nullptr) {
-        return;
+// Acquires a reference to D2Game.dll so it cannot be unloaded while the caller
+// inspects or patches it. Caller must FreeLibrary(module).
+HMODULE acquire_d2game_module(std::uintptr_t& base) {
+    HMODULE module = nullptr;
+    base = 0;
+    if (!::GetModuleHandleExA(0, "D2Game.dll", &module) || module == nullptr) {
+        return nullptr;
     }
-    for (int attempt = 0; attempt < 100; ++attempt) {
-        if (g_active_calls.load(std::memory_order_acquire) == 0) {
-            break;
-        }
-        Sleep(1);
-    }
-    if (g_active_calls.load(std::memory_order_acquire) != 0) {
-        log_line("hook still in flight; leaking trampoline instead of freeing");
-        return;
-    }
-    VirtualFree(g_magicka_damage_trampoline, 0, MEM_RELEASE);
-    g_magicka_damage_trampoline = nullptr;
+    base = reinterpret_cast<std::uintptr_t>(module);
+    return module;
 }
 
-// Tries to reserve `size` executable bytes within a +-2GB window of `near_addr`
+// Tries to reserve `size` writable bytes within a +-2GB window of `near_addr`
 // so the E9 rel32 jump back to the original code stays in range. Falls back to
 // a plain VirtualAlloc if no near block can be found.
 void* alloc_trampoline(std::uintptr_t near_addr, std::size_t size) {
@@ -110,7 +92,7 @@ void* alloc_trampoline(std::uintptr_t near_addr, std::size_t size) {
 
     auto try_at = [size](std::uintptr_t addr) -> void* {
         return VirtualAlloc(reinterpret_cast<void*>(addr), size,
-                            MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                            MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     };
 
     if (void* p = try_at(near_addr & ~(kStep - 1))) {
@@ -132,16 +114,16 @@ void* alloc_trampoline(std::uintptr_t near_addr, std::size_t size) {
     }
 
     return VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE,
-                        PAGE_EXECUTE_READWRITE);
+                        PAGE_READWRITE);
 }
 
-// Copies the stolen prologue into a RWX block and appends an E9 back to
-// target + kPrologueLen. On success g_magicka_damage_trampoline is set.
-bool build_trampoline(std::uintptr_t target) {
+// Copies the stolen prologue into a writable block, appends an E9 back to
+// target + kPrologueLen, then makes the page executable.
+void* build_trampoline(std::uintptr_t target) {
     void* mem = alloc_trampoline(target, kTrampolineSize);
     if (!mem) {
         log_line("trampoline allocation failed");
-        return false;
+        return nullptr;
     }
 
     auto* code = static_cast<std::uint8_t*>(mem);
@@ -155,36 +137,32 @@ bool build_trampoline(std::uintptr_t target) {
     if (rel < INT32_MIN || rel > INT32_MAX) {
         log_line("trampoline is out of rel32 range");
         VirtualFree(mem, 0, MEM_RELEASE);
-        return false;
+        return nullptr;
     }
 
     const std::int32_t rel32 = static_cast<std::int32_t>(rel);
     jmp[0] = 0xE9;
     std::memcpy(jmp + 1, &rel32, sizeof(rel32));
 
+    DWORD old_protect = 0;
+    if (!VirtualProtect(mem, kTrampolineSize, PAGE_EXECUTE_READ,
+                        &old_protect)) {
+        log_line("trampoline VirtualProtect failed");
+        VirtualFree(mem, 0, MEM_RELEASE);
+        return nullptr;
+    }
     FlushInstructionCache(GetCurrentProcess(), mem, kTrampolineSize);
-    g_magicka_damage_trampoline = mem;
-    return true;
+    return mem;
 }
 
 bool try_install_locked() {
     if (g_stop.load(std::memory_order_acquire)) {
         return false;
     }
-    const std::uintptr_t base =
-        reinterpret_cast<std::uintptr_t>(GetModuleHandleA("D2Game.dll"));
-    if (!base) {
+    std::uintptr_t base = 0;
+    HMODULE module = acquire_d2game_module(base);
+    if (module == nullptr) {
         return false; // D2Game not loaded yet; keep polling.
-    }
-    if (g_installed.load(std::memory_order_acquire) &&
-        g_installed_base.load(std::memory_order_acquire) == base) {
-        return true;
-    }
-    if (g_installed.load(std::memory_order_acquire)) {
-        // D2Game.dll reloaded at a new base; previous patch died with old DLL.
-        free_trampoline_safely();
-        g_installed.store(false, std::memory_order_release);
-        g_installed_base.store(0, std::memory_order_release);
     }
 
     const std::uintptr_t target =
@@ -192,18 +170,45 @@ bool try_install_locked() {
     if (!target) {
         log_line("could not resolve SunitDmgApplyDamage");
         g_stop.store(true, std::memory_order_release);
+        ::FreeLibrary(module);
         return false;
+    }
+
+    if (g_installed.load(std::memory_order_acquire)) {
+        const bool same_base =
+            g_installed_base.load(std::memory_order_acquire) == base;
+        const bool still_patched =
+            same_base &&
+            *reinterpret_cast<const volatile std::uint8_t*>(target) == 0xE9;
+        if (still_patched) {
+            ::FreeLibrary(module);
+            return true;
+        }
+        // D2Game.dll was unloaded or reloaded at the same base. Abandon the
+        // stale records instead of writing the old prologue over new code.
+        g_enabled.store(false, std::memory_order_release);
+        if (g_damage_patcher != nullptr) {
+            g_damage_patcher->abandon();
+            delete g_damage_patcher;
+            g_damage_patcher = nullptr;
+        }
+        g_installed.store(false, std::memory_order_release);
+        g_installed_base.store(0, std::memory_order_release);
+        g_target.store(0, std::memory_order_release);
     }
 
     if (std::memcmp(reinterpret_cast<const void*>(target),
                     kApplyDamagePrologue, kPrologueLen) != 0) {
         log_line("SunitDmgApplyDamage prologue mismatch; aborting");
         g_stop.store(true, std::memory_order_release);
+        ::FreeLibrary(module);
         return false;
     }
 
-    if (!build_trampoline(target)) {
+    void* trampoline = build_trampoline(target);
+    if (!trampoline) {
         g_stop.store(true, std::memory_order_release);
+        ::FreeLibrary(module);
         return false;
     }
 
@@ -213,23 +218,37 @@ bool try_install_locked() {
                              static_cast<std::int64_t>(target + 5);
     if (rel < INT32_MIN || rel > INT32_MAX) {
         log_line("hook target out of rel32 range");
-        free_trampoline_safely();
+        ::VirtualFree(trampoline, 0, MEM_RELEASE);
         g_stop.store(true, std::memory_order_release);
-        return false;
-    }
-    std::uint8_t jmp_patch[kPrologueLen] = {0xE9, 0, 0, 0, 0, 0x90};
-    const std::int32_t rel32 = static_cast<std::int32_t>(rel);
-    std::memcpy(jmp_patch + 1, &rel32, sizeof(rel32));
-    if (!write_protected_bytes(target, jmp_patch, kPrologueLen)) {
-        log_line("failed to patch SunitDmgApplyDamage");
-        free_trampoline_safely();
-        g_stop.store(true, std::memory_order_release);
+        ::FreeLibrary(module);
         return false;
     }
 
-    g_target = target;
+    auto* patcher = new d2::patcher::MemoryPatcher();
+    g_enabled.store(false, std::memory_order_release);
+    void* previous_trampoline = g_magicka_damage_trampoline;
+    g_magicka_damage_trampoline = trampoline;
+
+    if (!patcher->write_jmp(target, hook, kPrologueLen - 5)) {
+        log_line("failed to patch SunitDmgApplyDamage");
+        (void)patcher->restore_all();
+        delete patcher;
+        g_magicka_damage_trampoline = previous_trampoline;
+        ::VirtualFree(trampoline, 0, MEM_RELEASE);
+        g_stop.store(true, std::memory_order_release);
+        ::FreeLibrary(module);
+        return false;
+    }
+
+    if (previous_trampoline != nullptr) {
+        g_retired_trampolines.push_back(previous_trampoline);
+    }
+    g_damage_patcher = patcher;
+    g_target.store(target, std::memory_order_release);
     g_installed_base.store(base, std::memory_order_release);
     g_installed.store(true, std::memory_order_release);
+    g_enabled.store(true, std::memory_order_release);
+    ::FreeLibrary(module);
     return true;
 }
 
@@ -265,12 +284,14 @@ void* g_magicka_damage_trampoline = nullptr;
 extern "C" void __cdecl magicka_damage_hook_dispatch(void* pGame,
                                                      void* pAttacker,
                                                      void* pDefender,
-                                                     bool bApplyResists,
+                                                     std::uint32_t bApplyResists,
                                                      D2DamageStrc* pDamage) {
-    ActiveCallGuard guard;
+    if (!g_enabled.load(std::memory_order_acquire)) {
+        return;
+    }
     try {
         magicka::server::world::filter_incoming_damage(
-            pGame, pAttacker, pDefender, pDamage, bApplyResists);
+            pGame, pAttacker, pDefender, pDamage, bApplyResists != 0u);
     } catch (...) {
         log_line("damage dispatch threw; damage left unmodified");
     }
@@ -325,43 +346,66 @@ void install_damage_hook() {
 }
 
 void ensure_damage_hook_installed() {
-    const std::uintptr_t base =
-        reinterpret_cast<std::uintptr_t>(GetModuleHandleA("D2Game.dll"));
-    if (base == 0 ||
-        (g_installed.load(std::memory_order_acquire) &&
-         g_installed_base.load(std::memory_order_acquire) == base)) {
+    std::uintptr_t base = 0;
+    HMODULE module = acquire_d2game_module(base);
+    if (module == nullptr) {
+        return;
+    }
+    bool needs_install = true;
+    if (g_installed.load(std::memory_order_acquire) &&
+        g_installed_base.load(std::memory_order_acquire) == base) {
+        const std::uintptr_t target = g_target.load(std::memory_order_acquire);
+        if (target != 0 &&
+            *reinterpret_cast<const volatile std::uint8_t*>(target) == 0xE9) {
+            needs_install = false;
+        }
+    }
+    ::FreeLibrary(module);
+    if (!needs_install) {
         return;
     }
     (void)try_install();
 }
 
-void uninstall_damage_hook() {
+void uninstall_damage_hook(bool process_terminating) {
+    g_enabled.store(false, std::memory_order_release);
     g_stop.store(true, std::memory_order_release);
+    if (process_terminating) {
+        return;
+    }
 
-    std::lock_guard<std::mutex> lock(g_hook_mutex);
-    if (g_poll_thread) {
-        // Wait briefly for the loader poll thread to notice g_stop before the
-        // handle is closed; try_install_locked() also refuses to patch once
-        // g_stop is set, so the thread cannot re-install after we restore.
-        WaitForSingleObject(g_poll_thread, 500);
-        CloseHandle(g_poll_thread);
+    HANDLE thread = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_hook_mutex);
+        thread = g_poll_thread;
         g_poll_thread = nullptr;
     }
-
-    if (g_installed.load(std::memory_order_acquire)) {
-        const std::uintptr_t current_base =
-            reinterpret_cast<std::uintptr_t>(GetModuleHandleA("D2Game.dll"));
-        if (current_base != 0 &&
-            current_base == g_installed_base.load(std::memory_order_acquire) &&
-            g_target != 0) {
-            write_protected_bytes(g_target, kApplyDamagePrologue, kPrologueLen);
-        }
-        g_installed.store(false, std::memory_order_release);
-        g_installed_base.store(0, std::memory_order_release);
+    if (thread != nullptr) {
+        WaitForSingleObject(thread, 500);
+        CloseHandle(thread);
     }
 
-    free_trampoline_safely();
-    g_target = 0;
+    std::lock_guard<std::mutex> lock(g_hook_mutex);
+    if (g_damage_patcher != nullptr) {
+        std::uintptr_t current_base = 0;
+        HMODULE module = acquire_d2game_module(current_base);
+        if (module != nullptr &&
+            current_base == g_installed_base.load(std::memory_order_acquire)) {
+            (void)g_damage_patcher->restore_all();
+        } else {
+            g_damage_patcher->abandon();
+        }
+        if (module != nullptr) {
+            ::FreeLibrary(module);
+        }
+        delete g_damage_patcher;
+        g_damage_patcher = nullptr;
+    }
+    g_installed.store(false, std::memory_order_release);
+    g_installed_base.store(0, std::memory_order_release);
+    g_target.store(0, std::memory_order_release);
+    // Keep g_magicka_damage_trampoline mapped and non-null: D2Game.dll may
+    // still be executing it.
 }
 
 } // namespace magicka::server

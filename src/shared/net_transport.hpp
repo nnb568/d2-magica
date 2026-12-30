@@ -24,7 +24,7 @@ struct ServerPlayerInbox {
 };
 
 void install_net_transport();
-void uninstall_net_transport();
+void uninstall_net_transport(bool process_terminating = false);
 
 // Ensures hooks are installed if D2Client/D2Game loaded after DLL attach.
 void ensure_client_net_hook_installed();

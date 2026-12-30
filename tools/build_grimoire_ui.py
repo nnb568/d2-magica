@@ -27,24 +27,52 @@ ARCHIVE_FILES = {
 }
 
 
+def _frame_count(data: bytes) -> int:
+    if len(data) < HEADER.size:
+        raise ValueError("truncated DC6 header")
+    directions, per_dir = HEADER.unpack_from(data)[4:6]
+    if directions <= 0 or per_dir <= 0:
+        raise ValueError(f"invalid DC6 directions/frames: {directions}/{per_dir}")
+    count = directions * per_dir
+    if HEADER.size + 4 * count > len(data):
+        raise ValueError("truncated DC6 frame pointer table")
+    return count
+
+
 def decode_dc6(data: bytes, palette: FastPalette) -> list[Image.Image]:
-    count = HEADER.unpack_from(data)[5]
+    count = _frame_count(data)
     frames = []
     for i in range(count):
         pointer = struct.unpack_from("<I", data, HEADER.size + 4 * i)[0]
+        if pointer + FRAME_HEADER.size > len(data):
+            raise ValueError(f"frame {i}: frame header out of bounds")
         _, width, height, _, _, _, _, length = FRAME_HEADER.unpack_from(data, pointer)
-        stream = data[pointer + FRAME_HEADER.size:pointer + FRAME_HEADER.size + length]
+        if not 0 < width <= 4096 or not 0 < height <= 4096:
+            raise ValueError(f"frame {i}: invalid dimensions {width}x{height}")
+        block_end = pointer + FRAME_HEADER.size + length
+        if block_end > len(data):
+            raise ValueError(f"frame {i}: pixel stream out of bounds")
+        stream = data[pointer + FRAME_HEADER.size:block_end]
+        stream_len = len(stream)
         image = Image.new("RGBA", (width, height))
         x = row = pos = 0
         while row < height:
+            if pos >= stream_len:
+                raise ValueError(f"frame {i}: truncated RLE stream")
             code = stream[pos]; pos += 1
             if code == 0x80:
                 row += 1; x = 0
             elif code & 0x80:
                 x += code & 0x7F
+                if x > width:
+                    raise ValueError(f"frame {i}: transparent run past row end")
             else:
+                if pos + code > stream_len:
+                    raise ValueError(f"frame {i}: truncated RLE colour run")
                 colors = stream[pos:pos + code]; pos += code
                 for index in colors:
+                    if x >= width:
+                        raise ValueError(f"frame {i}: pixel run past row end")
                     if index:
                         r, g, b = palette.colors[index]
                         image.putpixel((x, height - 1 - row), (int(r), int(g), int(b), 255))
@@ -54,13 +82,17 @@ def decode_dc6(data: bytes, palette: FastPalette) -> list[Image.Image]:
 
 
 def frame_blocks(data: bytes) -> list[bytes]:
-    count = HEADER.unpack_from(data)[5]
+    count = _frame_count(data)
     pointers = struct.unpack_from(f"<{count}I", data, HEADER.size)
     blocks = []
-    for pointer in pointers:
+    for i, pointer in enumerate(pointers):
+        if pointer + FRAME_HEADER.size > len(data):
+            raise ValueError(f"frame {i}: frame header out of bounds")
         fields = list(FRAME_HEADER.unpack_from(data, pointer))
         length = fields[-1]
         end = pointer + FRAME_HEADER.size + length + 3
+        if end > len(data):
+            raise ValueError(f"frame {i}: frame block out of bounds")
         blocks.append(data[pointer:end])
     return blocks
 
@@ -252,7 +284,7 @@ def main() -> int:
         vanilla = {name: decode_dc6(read_mpq(mpqcli, name), palette)
                    for name in ARCHIVE_FILES if name != "skltree_s_back.dc6"}
         elements = decode_dc6((ROOT / "assets_d2/data/global/ui/magicka/elements.dc6").read_bytes(), palette)
-    except (OSError, RuntimeError, struct.error, ValueError) as exc:
+    except (OSError, RuntimeError, struct.error, ValueError, IndexError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     if len(source_back) < 16 or len(elements) < 10 or any(

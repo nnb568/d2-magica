@@ -27,6 +27,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import os
 import struct
 import sys
 from pathlib import Path
@@ -38,7 +39,11 @@ except ImportError:  # pragma: no cover
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PALETTE = ROOT / "assets_d2" / "palettes" / "units_pal.dat"
-DEFAULT_TEST_ICONS = Path("/tmp/magicka_test_icons")
+DEFAULT_TEST_ICONS = (
+    Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    / "d2-magica"
+    / "test_icons"
+)
 
 PALETTE_SIZE = 768
 HEADER = struct.Struct("<6I")

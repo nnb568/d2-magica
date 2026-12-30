@@ -115,6 +115,7 @@ struct PlayerSession {
     std::uint32_t castCdStartMs = 0u;
     std::uint32_t castCdUntilMs = 0u;
     std::uint32_t boostCdUntilMs = 0u;
+    std::uint32_t selfHazardCdUntilMs = 0u;
     std::uint32_t overchargeFlashUntilMs = 0u;
     std::array<std::uint32_t, kMagickCount> magickCdUntilMs{};
     float rainWetAccum = 0.0f;
@@ -593,13 +594,6 @@ void push_cast_effect(shared::CastEffectKind kind, const Point& start,
 
 // ------------------------------------------------------------------ damage
 
-struct HitGuard {
-    HitGuard() { world::in_magicka_hit_guard() = true; }
-    ~HitGuard() { world::in_magicka_hit_guard() = false; }
-    HitGuard(const HitGuard&) = delete;
-    HitGuard& operator=(const HitGuard&) = delete;
-};
-
 std::int64_t total_positive_damage(const D2DamageStrc& damage) {
     std::int64_t total = 0;
     const std::int32_t fields[] = {
@@ -647,18 +641,27 @@ void ensure_enemy_defenses(void* unit, world::UnitMagickaState& state,
     }
 }
 
+bool is_town_protected_ally(std::uint32_t ownerId, void* unit) {
+    if (unit == nullptr) return false;
+    if (d2api::read_u32(unit, d2api::kUnitType) != 0u) return false;
+    const std::uint32_t unit_id = d2api::read_u32(unit, d2api::kUnitId);
+    return unit_id != ownerId &&
+           d2api::is_town_level(d2api::get_level_id(unit));
+}
+
 void apply_direct_hit(void* game, void* attacker, void* defender,
                       const SpellBlueprint& spell, float multiplier,
                       bool friendly_fire, std::uint32_t tickMs, bool isSelf,
                       std::optional<MagickType> magickDamage = std::nullopt,
                       bool applyStatus = true, bool isDot = false,
-                      float overchargeBonus = 0.0f) {
+                      float overchargeBonus = 0.0f,
+                      std::uint32_t trueOwnerId = 0u) {
     if (game == nullptr || attacker == nullptr || defender == nullptr ||
         d2api::is_dead(defender)) {
         return;
     }
 
-    HitGuard guard;
+    world::HitGuardScope guard;
 
     std::int32_t attacker_hp = 0;
     std::int32_t attacker_max_hp = 0;
@@ -676,31 +679,34 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
     const std::uint32_t attacker_type = d2api::read_u32(attacker, d2api::kUnitType);
     const std::uint32_t attacker_id = d2api::read_u32(attacker, d2api::kUnitId);
     const std::uint32_t defender_type = d2api::read_u32(defender, d2api::kUnitType);
+    const std::uint32_t defender_id = d2api::read_u32(defender, d2api::kUnitId);
+    const std::uint32_t ownerId = trueOwnerId != 0u ? trueOwnerId : attacker_id;
+    const bool effectiveIsSelf =
+        (trueOwnerId != 0u) ? (defender_type == 0u && defender_id == trueOwnerId)
+                            : isSelf;
     const bool town_protected_ally =
-        !isSelf && defender_type == 0u &&
-        d2api::is_town_level(d2api::get_level_id(defender));
+        !effectiveIsSelf && is_town_protected_ally(ownerId, defender);
     const tactics::MonsterTacticsInfo m_info =
-        (defender_type == 1u && !isSelf)
+        (defender_type == 1u && !effectiveIsSelf)
             ? d2api::read_monster_tactics(defender)
             : tactics::MonsterTacticsInfo{};
-    const bool upgrade_damage = !isSelf && defender_type != 0u;
+    const bool upgrade_damage = !effectiveIsSelf && defender_type != 0u;
     const UpgradeProfile profile =
         attacker_type == 0u ? upgrades::profile_for(attacker_id)
                             : current_upgrade_profile();
     const GearCombatStats gear =
         attacker_type == 0u ? upgrades::gear_for(attacker_id)
                             : current_gear_stats();
-    const float scale = isSelf || defender_type == 0u
+    const float scale = effectiveIsSelf || defender_type == 0u
                             ? world::self_damage_scale(defender_max_hp)
                             : world::enemy_damage_scale(attacker_max_hp,
                                                        attacker_level);
 
-    const std::uint32_t defender_id = d2api::read_u32(defender, d2api::kUnitId);
     world::UnitMagickaState& state = world::get_unit_state(
         world::make_unit_key(static_cast<std::uint8_t>(defender_type & 0xFFu),
                              defender_id));
 
-    if (defender_type == 1u && !isSelf) {
+    if (defender_type == 1u && !effectiveIsSelf) {
         ensure_enemy_defenses(defender, state, m_info);
         state.lastSeenTickSeq = g_tick_sequence;
         state.lastActNo = g_active_act_no;
@@ -708,11 +714,13 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
 
     // Statuses are applied before the packet is built so freshly applied Wet /
     // Frozen / Greased already influence this very hit.
+    const bool was_greased =
+        HasStatus(state.caster.statuses, StatusEffects::Greased);
     if (applyStatus && !town_protected_ally) {
         Elements status_elements = spell.elements;
         if (m_info.IsUndead()) status_elements &= ~Elements::Life;
-        world::apply_element_status(state, status_elements, isSelf, tickMs,
-                                    defender_type == 0u,
+        world::apply_element_status(state, status_elements, effectiveIsSelf,
+                                    tickMs, defender_type == 0u,
                                     defender_type == 0u ? defender_id : 0u);
     } else if (applyStatus && town_protected_ally &&
                HasElement(spell.elements, Elements::Life)) {
@@ -755,7 +763,7 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
     const float arcane_scaled = element_damage(spell, Elements::Arcane) *
                                 element_scale(Elements::Arcane) * mult;
     const float life_raw = element_damage(spell, Elements::Life);
-    if (defender_type == 1u && !isSelf) {
+    if (defender_type == 1u && !effectiveIsSelf) {
         auto ures =
             tactics::EvaluateUndeadModifiers(m_info, life_raw, arcane_scaled);
         if (ures.healLivingAmount > 0.0f) {
@@ -792,7 +800,9 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
 
     D2DamageStrc damage{};
     damage.dwHitFlags = d2api::kHitActiveSpell |
-                        ((friendly_fire || isSelf) ? d2api::kHitFriendlyFire : 0u);
+                        ((friendly_fire || effectiveIsSelf)
+                             ? d2api::kHitFriendlyFire
+                             : 0u);
     damage.dwResultFlags = d2api::kSuccessfulHit;
     damage.dwPhysDamage = d2api::fixed_damage(physical);
     damage.dwColdDamage = d2api::fixed_damage(cold);
@@ -837,9 +847,9 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
         damage.dwLtngDamage = d2api::fixed_damage(
             static_cast<float>(damage.dwLtngDamage) / 256.0f * factor);
     }
-    if (HasStatus(state.caster.statuses, StatusEffects::Greased) &&
-        damage.dwFireDamage > 0) {
-        const float factor = enemy_reaction_bonus ? 1.0f + 3.0f * reaction : 4.0f;
+    if (was_greased && damage.dwFireDamage > 0) {
+        const float factor =
+            enemy_reaction_bonus ? (1.0f + reaction) : 2.0f;
         damage.dwFireDamage = d2api::fixed_damage(
             static_cast<float>(damage.dwFireDamage) / 256.0f * factor);
     }
@@ -852,7 +862,7 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
             static_cast<float>(damage.dwFrzLen) * coldDuration));
     }
 
-    if (defender_type == 1u && !isSelf) {
+    if (defender_type == 1u && !effectiveIsSelf) {
         tactics::EnemyDamagePacket pkt{};
         pkt.phys = static_cast<float>(damage.dwPhysDamage) / 256.0f;
         pkt.fire = static_cast<float>(damage.dwFireDamage) / 256.0f;
@@ -899,18 +909,32 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
         }
     }
 
-    if (isSelf) {
+    if (effectiveIsSelf) {
         if (state.wardTimerSec > 0.0f) {
             if (HasElement(state.wardElements, Elements::Lightning))
                 damage.dwLtngDamage = 0;
             if (HasElement(state.wardElements, Elements::Fire))
                 damage.dwFireDamage = 0;
-            if (HasElement(state.wardElements, Elements::Cold))
+            if (HasElement(state.wardElements, Elements::Cold)) {
                 damage.dwColdDamage = 0;
+                damage.dwColdLen = 0;
+                damage.dwFrzLen = 0;
+            }
             if (HasElement(state.wardElements, Elements::Arcane))
                 damage.dwMagDamage = 0;
             if (HasElement(state.wardElements, Elements::Poison))
                 damage.dwPoisDamage = 0;
+            if (HasElement(state.wardElements, Elements::Water)) {
+                damage.dwPhysDamage = 0;
+                damage.dwColdDamage = 0;
+                damage.dwColdLen = 0;
+                damage.dwFrzLen = 0;
+            }
+            if (HasElement(state.wardElements, Elements::Fire) ||
+                HasElement(state.wardElements, Elements::Steam) ||
+                HasElement(state.wardElements, Elements::Life)) {
+                damage.dwMagDamage = 0;
+            }
         }
         if (state.selfShieldType == ShieldSubtype::IceArmor ||
             state.selfShieldType == ShieldSubtype::IcedEarthArmor) {
@@ -944,7 +968,7 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
                 if (state.shieldHp <= 0.0f && factor > 0.0) {
                     factor *= 1.0 - static_cast<double>(
                                         ::magicka::AegisOverkillMitigation(
-                                            current_upgrade_profile()));
+                                            profile));
                 }
             }
             if (factor <= 0.0) {
@@ -962,12 +986,7 @@ void apply_direct_hit(void* game, void* attacker, void* defender,
 
     const std::int64_t applied = total_positive_damage(damage);
     if (applied > 0 || damage.dwColdLen != 0 || damage.dwFrzLen != 0) {
-        if (isSelf) {
-            world::HitGuardScope guard;
-            d2api::apply_d2_damage(game, attacker, defender, &damage);
-        } else {
-            d2api::apply_d2_damage(game, attacker, defender, &damage);
-        }
+        d2api::apply_d2_damage(game, attacker, defender, &damage);
     }
 
 }
@@ -1430,7 +1449,8 @@ void trigger_wall_explosion(void* game, void* player, world::WorldObject& wall,
             apply_direct_hit(game, player, unit, blast, 1.0f, true, tickMs,
                              unit == player, std::nullopt, true, false,
                              wall.overchargeBonus);
-            if (has_arcane && unit != player) {
+            if (has_arcane && unit != player &&
+                !is_town_protected_ally(wall.ownerId, unit)) {
                 d2api::knockback_unit(
                     game, unit, pos,
                     2.4f * ::magicka::KnockbackMultiplier(wall_profile, els));
@@ -1913,7 +1933,7 @@ shared::WorldObjectKind storm_kind_for(Elements elements) {
 
 void apply_wall_spawn_impact(void* game, void* player, const Point& pos,
                              const SpellBlueprint& spell, std::uint32_t tickMs,
-                             std::vector<std::uint32_t>& hit_unit_ids,
+                             std::vector<std::uint64_t>& hit_unit_ids,
                              float overchargeBonus = 0.0f) {
     if (game == nullptr || player == nullptr) return;
     const unsigned earth = element_count(spell, Elements::Earth);
@@ -1933,14 +1953,18 @@ void apply_wall_spawn_impact(void* game, void* player, const Point& pos,
     }
     for (void* unit : collect_enemies(player, pos, 2.2f)) {
         const std::uint32_t uid = d2api::read_u32(unit, d2api::kUnitId);
-        if (std::find(hit_unit_ids.begin(), hit_unit_ids.end(), uid) !=
+        const std::uint32_t utype = d2api::read_u32(unit, d2api::kUnitType);
+        const std::uint64_t key =
+            (static_cast<std::uint64_t>(utype) << 32) |
+            static_cast<std::uint64_t>(uid);
+        if (std::find(hit_unit_ids.begin(), hit_unit_ids.end(), key) !=
             hit_unit_ids.end()) {
             continue;
         }
         Point upos{};
         if (!d2api::get_position(unit, upos)) continue;
         if (segment_blocked_by_shield(pos, upos)) continue;
-        hit_unit_ids.push_back(uid);
+        hit_unit_ids.push_back(key);
         apply_direct_hit(game, player, unit, spike, 1.0f, true, tickMs, false,
                          std::nullopt, true, false, overchargeBonus);
     }
@@ -1989,7 +2013,7 @@ void spawn_shield_ring(void* game, void* player, std::uint32_t player_id,
             : (is_stone_wall
                    ? (decay > 0.0f ? (hp / decay + 1.0f) : base_ttl)
                    : base_ttl * ::magicka::TrapLifetimeMultiplier(profile));
-    std::vector<std::uint32_t> hit_unit_ids;
+    std::vector<std::uint64_t> hit_unit_ids;
     for (int i = 0; i < count; ++i) {
         const float angle =
             start_angle + kTwoPi * static_cast<float>(i) / static_cast<float>(count);
@@ -2053,7 +2077,7 @@ void spawn_shield_arc(void* game, void* player, std::uint32_t player_id,
                    : base_ttl * ::magicka::TrapLifetimeMultiplier(profile));
     const float arc_radius = is_wall ? 4.5f : 5.0f;
     const float spread = kPi * 0.55f;
-    std::vector<std::uint32_t> hit_unit_ids;
+    std::vector<std::uint64_t> hit_unit_ids;
     for (int i = 0; i < count; ++i) {
         const float offset =
             count > 1 ? spread * (static_cast<float>(i) / static_cast<float>(count - 1) - 0.5f)
@@ -2101,7 +2125,8 @@ void fire_lightning_bolt_step(void* game, void* player, const Point& origin,
                               CastType castType, float range,
                               float hitMultiplier, float aimAngle,
                               int sectorIndex, float overchargeBonus,
-                              std::uint32_t tickMs) {
+                              std::uint32_t tickMs,
+                              std::uint32_t trueOwnerId = 0u) {
     const std::uint8_t arc_stacks = static_cast<std::uint8_t>(
         std::clamp(spell.elementCounts[4], 1u, 5u));
     const bool forward_cone = !isArea && castType != CastType::Area;
@@ -2275,7 +2300,8 @@ void fire_lightning_bolt_step(void* game, void* player, const Point& origin,
                                   kMissileLevel);
             apply_direct_hit(game, player, unit, spell, hitMultiplier,
                              spell.hitsAllies, tickMs, unit == player,
-                             std::nullopt, true, false, overchargeBonus);
+                             std::nullopt, true, false, overchargeBonus,
+                             trueOwnerId);
             push_cast_effect(shared::CastEffectKind::LightningImpact, pos, pos,
                              spell.elements, 0.9f, tickMs, 260u);
         }
@@ -2541,7 +2567,8 @@ void tick_channel(void* game, void* player, PlayerSession& session,
                                          g_channel.spell.hitsAllies, tickMs,
                                          unit == player, std::nullopt, true, false,
                                          g_channel.lastOverchargeBonus);
-                        if (unit != player) {
+                        if (unit != player &&
+                            !is_town_protected_ally(g_active_player_id, unit)) {
                             d2api::knockback_unit(
                                 game, unit, blast_pt,
                                 2.2f * ::magicka::KnockbackMultiplier(
@@ -2551,6 +2578,12 @@ void tick_channel(void* game, void* player, PlayerSession& session,
                     }
                     play_sound(area_sound_for(g_channel.spell.elements));
                     g_channel.active = false;
+                    start_cast_cd(::magicka::SpellCastCooldownMs(
+                                      g_channel.isLightning
+                                          ? SpellType::Spray
+                                          : g_channel.spell.type,
+                                      CastType::Force, current_gear_stats()),
+                                  tickMs);
                     return;
                 }
                 const float rx = dir_x - 2.0f * dot * shield_hit.normalX;
@@ -2746,7 +2779,8 @@ void tick_channel(void* game, void* player, PlayerSession& session,
                              g_channel.spell.hitsAllies, tickMs, unit == player,
                              std::nullopt, true, false,
                              g_channel.lastOverchargeBonus);
-            if (HasElement(g_channel.spell.elements, Elements::Water)) {
+            if (HasElement(g_channel.spell.elements, Elements::Water) &&
+                !is_town_protected_ally(g_active_player_id, unit)) {
                 const float water_kb =
                     (0.9f + 0.6f * static_cast<float>(element_count(
                                       g_channel.spell, Elements::Water))) *
@@ -2896,7 +2930,9 @@ bool handle_magick(void* game, void* player, std::uint32_t player_id,
                 bolt.damageByElement[4] = 2500.0f;
                 apply_direct_hit(game, player, best_unit, bolt, 1.0f, true, tickMs,
                                  false, MagickType::Thunderbolt);
-                d2api::knockback_unit(game, best_unit, origin, 3.5f);
+                if (!is_town_protected_ally(player_id, best_unit)) {
+                    d2api::knockback_unit(game, best_unit, origin, 3.5f);
+                }
             }
             emit_ring(game, player, strike, 3.0f, 6, assets::kMissileSpark,
                       kMissileLevel);
@@ -2975,6 +3011,7 @@ bool handle_magick(void* game, void* player, std::uint32_t player_id,
             push_cast_effect(shared::CastEffectKind::TornadoFunnel, origin, hit,
                              spell.elements, 2.0f, tickMs, 1200u);
             for (void* unit : collect_enemies(player, hit, 5.0f)) {
+                if (is_town_protected_ally(player_id, unit)) continue;
                 d2api::knockback_unit(
                     game, unit, origin,
                      3.0f * ::magicka::KnockbackMultiplier(
@@ -3000,6 +3037,7 @@ bool handle_magick(void* game, void* player, std::uint32_t player_id,
             }
         case MagickType::Fear:
             for (void* unit : collect_enemies(player, origin, 8.0f)) {
+                if (is_town_protected_ally(player_id, unit)) continue;
                 d2api::knockback_unit(game, unit, origin, 3.5f);
             }
             push_cast_effect(shared::CastEffectKind::AreaNova, origin, origin,
@@ -3086,8 +3124,6 @@ void apply_self_shield(void* game, void* player, std::uint32_t player_id,
     const float shield_500 = 500.0f * shield_scale;
     const float shield_900 = 900.0f * shield_scale;
     const float shield_1500 = 1500.0f * shield_scale;
-    state.earthArmorCount = 0;
-    state.iceArmorCount = 0;
     const auto armor_ward = [&]() {
         if (!spell.hasWard) return;
         state.wardElements = spell.wardElements;
@@ -3134,7 +3170,8 @@ void apply_self_shield(void* game, void* player, std::uint32_t player_id,
             state.selfShieldType = ShieldSubtype::StoneArmor;
             state.shieldHp = shield_1500;
             state.shieldMaxHp = shield_1500;
-            ++state.earthArmorCount;
+            state.earthArmorCount =
+                std::max(1u, element_count(spell, Elements::Earth));
             armor_ward();
             play_sound(assets::kSfxShieldEarth);
             break;
@@ -3142,7 +3179,8 @@ void apply_self_shield(void* game, void* player, std::uint32_t player_id,
             state.selfShieldType = ShieldSubtype::IceArmor;
             state.shieldHp = shield_900;
             state.shieldMaxHp = shield_900;
-            ++state.iceArmorCount;
+            state.iceArmorCount =
+                std::max(1u, element_count(spell, Elements::Ice));
             emit_ring(game, player, origin, 3.0f, 6, assets::kMissileNovaCold,
                       kMissileLevel);
             armor_cast_nova();
@@ -3153,8 +3191,10 @@ void apply_self_shield(void* game, void* player, std::uint32_t player_id,
             state.selfShieldType = ShieldSubtype::IcedEarthArmor;
             state.shieldHp = shield_1500;
             state.shieldMaxHp = shield_1500;
-            ++state.iceArmorCount;
-            ++state.earthArmorCount;
+            state.iceArmorCount =
+                std::max(1u, element_count(spell, Elements::Ice));
+            state.earthArmorCount =
+                std::max(1u, element_count(spell, Elements::Earth));
             emit_ring(game, player, origin, 3.0f, 8, assets::kMissileNovaCold,
                       kMissileLevel);
             armor_cast_nova();
@@ -3171,8 +3211,14 @@ void apply_self_shield(void* game, void* player, std::uint32_t player_id,
                 state.selfShieldType = ShieldSubtype::ElementalWard;
                 state.shieldHp = shield_1500;
                 state.shieldMaxHp = shield_1500;
-                if (HasElement(ward, Elements::Earth)) ++state.earthArmorCount;
-                if (HasElement(ward, Elements::Ice)) ++state.iceArmorCount;
+                if (HasElement(ward, Elements::Earth)) {
+                    state.earthArmorCount =
+                        std::max(1u, element_count(spell, Elements::Earth));
+                }
+                if (HasElement(ward, Elements::Ice)) {
+                    state.iceArmorCount =
+                        std::max(1u, element_count(spell, Elements::Ice));
+                }
             }
             play_sound(assets::kSfxShield);
             break;
@@ -3218,9 +3264,11 @@ void cast_self(void* game, void* player, std::uint32_t player_id,
         }
         state.healingOverchargeBonus = bonus;
         const float scale = world::self_damage_scale(max_hp);
+        const float life_heal =
+            std::max(0.0f, -element_damage(spell, Elements::Life));
         d2api::heal_unit(
             player,
-            std::max(2.0f, -spell.damage * 0.4f * scale *
+            std::max(2.0f, life_heal * 0.4f * scale *
                                ::magicka::ElementDamageMultiplier(
                                    profile, Elements::Life, gear) *
                                (1.0f + bonus)));
@@ -3416,6 +3464,7 @@ void cast_area(void* game, void* player, std::uint32_t player_id,
             Point pos{};
             if (!d2api::get_position(unit, pos)) continue;
             if (segment_blocked_by_shield(origin, pos)) continue;
+            if (is_town_protected_ally(player_id, unit)) continue;
             d2api::knockback_unit(
                 game, unit, origin,
                 3.2f * ::magicka::KnockbackMultiplier(profile, spell.elements));
@@ -3535,7 +3584,8 @@ void cast_area(void* game, void* player, std::uint32_t player_id,
         apply_direct_hit(game, player, unit, spell, falloff, spell.hitsAllies,
                          tickMs, unit == player, std::nullopt, true, false,
                          blast_bonus);
-        if (push_out && unit != player) {
+        if (push_out && unit != player &&
+            !is_town_protected_ally(player_id, unit)) {
             d2api::knockback_unit(
                 game, unit, origin,
                 2.2f * ::magicka::KnockbackMultiplier(profile, spell.elements));
@@ -3641,6 +3691,7 @@ void cast_force(void* game, void* player, std::uint32_t player_id,
             Point pos{};
             if (!d2api::get_position(unit, pos)) continue;
             if (segment_blocked_by_shield(origin, pos)) continue;
+            if (is_town_protected_ally(player_id, unit)) continue;
             d2api::knockback_unit(
                 game, unit, origin,
                 (1.0f + 2.5f * charge) *
@@ -4177,7 +4228,7 @@ void unleash_weapon(void* game, void* player, std::uint32_t player_id,
                 : (is_stone_wall
                        ? (decay > 0.0f ? (hp / decay + 1.0f) : base_ttl)
                        : base_ttl * ::magicka::TrapLifetimeMultiplier(profile));
-        std::vector<std::uint32_t> hit_unit_ids;
+        std::vector<std::uint64_t> hit_unit_ids;
         for (int i = 0; i < count; ++i) {
             const Point pos = point_at(
                 origin, angle, (3.0f + static_cast<float>(i) * 2.0f) * range_mult);
@@ -4289,7 +4340,7 @@ void unleash_weapon(void* game, void* player, std::uint32_t player_id,
             apply_direct_hit(game, player, unit, spell, 1.0f, spell.hitsAllies,
                              tickMs, unit == player, std::nullopt, true, false,
                              bonus);
-            if (unit != player) {
+            if (unit != player && !is_town_protected_ally(player_id, unit)) {
                 d2api::knockback_unit(
                     game, unit, origin,
                     2.0f * ::magicka::KnockbackMultiplier(profile, elements));
@@ -4403,9 +4454,65 @@ void handle_command(void* game, void* player, PlayerSession& session,
         player_state.invisibilityTimerSec = 0.0f;
     };
 
+    const auto end_active_channel = [&]() {
+        if (!g_channel.active) return;
+        const SpellType cd_type = g_channel.isLightning
+                                      ? SpellType::Spray
+                                      : g_channel.spell.type;
+        g_channel.active = false;
+        start_cast_cd(::magicka::SpellCastCooldownMs(
+                          cd_type, CastType::Force, current_gear_stats()),
+                      tickMs);
+    };
+
+    const auto build_auth_spell = [&]() -> std::optional<SpellBlueprint> {
+        ElementQueue rebuilt;
+        const std::size_t slot_count =
+            std::min<std::size_t>(command.queueCount, 5u);
+        if (slot_count > 0u) {
+            for (std::size_t i = 0; i < slot_count; ++i) {
+                rebuilt.TryAddToQueue(command.queueSlots[i], nullptr);
+            }
+        } else {
+            static constexpr std::array<Elements, 11> kCanonical{{
+                Elements::Earth, Elements::Water, Elements::Cold,
+                Elements::Fire, Elements::Lightning, Elements::Arcane,
+                Elements::Life, Elements::Shield, Elements::Ice,
+                Elements::Steam, Elements::Poison}};
+            for (std::size_t i = 0;
+                 i < kCanonical.size() && rebuilt.Count() < 5u; ++i) {
+                const unsigned remaining =
+                    static_cast<unsigned>(5u - rebuilt.Count());
+                const unsigned count = std::min<unsigned>(
+                    command.spell.elementCounts[i], remaining);
+                for (unsigned k = 0; k < count; ++k) {
+                    rebuilt.TryAddToQueue(kCanonical[i], nullptr);
+                }
+            }
+        }
+        if (command.magick.has_value()) {
+            if (command.queueCount == 0u ||
+                TryMatchMagick(rebuilt) != command.magick) {
+                return std::nullopt;
+            }
+        }
+        SpellBlueprint auth_spell = EvaluateSpell(
+            rebuilt, command.spell.castType, player_state.caster,
+            std::clamp(command.spell.charge, 0.0f, 1.0f));
+        auth_spell.mineCount = std::min<unsigned>(auth_spell.mineCount, 8u);
+        auth_spell.projectileCount =
+            std::min<unsigned>(auth_spell.projectileCount, 32u);
+        auth_spell.ttl = std::min(auth_spell.ttl, 30.0f);
+        auth_spell.hitPoints = std::min(auth_spell.hitPoints, 50000.0f);
+        auth_spell.blastRadius = std::min(auth_spell.blastRadius, 20.0f);
+        return auth_spell;
+    };
+
     switch (command.kind) {
         case shared::CommandKind::SelfElectrocute: {
+            if (is_cd_active(session.selfHazardCdUntilMs, tickMs)) break;
             if (!HasStatus(player_state.caster.statuses, StatusEffects::Wet)) break;
+            session.selfHazardCdUntilMs = tickMs + 250u;
             break_invisibility();
             SpellBlueprint shock{};
             shock.type = SpellType::Lightning;
@@ -4430,6 +4537,12 @@ void handle_command(void* game, void* player, PlayerSession& session,
             break;
         }
         case shared::CommandKind::SelfIgnite: {
+            if (is_cd_active(session.selfHazardCdUntilMs, tickMs)) break;
+            if (!HasStatus(player_state.caster.statuses,
+                           StatusEffects::Greased)) {
+                break;
+            }
+            session.selfHazardCdUntilMs = tickMs + 250u;
             break_invisibility();
             world::apply_element_status(player_state, Elements::Fire, true,
                                         tickMs, true, player_id);
@@ -4437,7 +4550,8 @@ void handle_command(void* game, void* player, PlayerSession& session,
             burn.type = SpellType::Projectile;
             burn.elements = Elements::Fire;
             burn.damageByElement[3] = 240.0f;
-            apply_direct_hit(game, player, player, burn, 1.0f, false, tickMs, true);
+            apply_direct_hit(game, player, player, burn, 1.0f, false, tickMs,
+                             true, std::nullopt, false);
             if (d2api::is_dead(player)) break;
             emit_ring(game, player, origin, 3.0f, 6, assets::kMissileNovaFire,
                       kMissileLevel);
@@ -4459,17 +4573,21 @@ void handle_command(void* game, void* player, PlayerSession& session,
                     tickMs + ::magicka::ShieldBoostCooldownMs();
             }
             break;
-        case shared::CommandKind::ImbueWeapon:
+        case shared::CommandKind::ImbueWeapon: {
             if (is_cd_active(session.castCdUntilMs, tickMs)) break;
+            const auto auth = build_auth_spell();
+            if (!auth.has_value()) break;
+            const SpellBlueprint& auth_spell = *auth;
             break_invisibility();
-            player_state.imbuedSpell = command.spell;
+            player_state.imbuedSpell = auth_spell;
             player_state.weaponImbued = true;
             player_state.selfCastFlashUntilMs = tickMs + 350u;
-            player_state.selfCastElements = command.spell.elements;
+            player_state.selfCastElements = auth_spell.elements;
             play_sound(assets::kSfxShieldSelf);
             start_cast_cd(::magicka::WeaponImbueCooldownMs(current_gear_stats()),
                           tickMs);
             break;
+        }
         case shared::CommandKind::UnleashWeapon:
             if (is_cd_active(session.castCdUntilMs, tickMs)) break;
             if (player_state.weaponImbued) {
@@ -4484,22 +4602,24 @@ void handle_command(void* game, void* player, PlayerSession& session,
                               tickMs);
             }
             break;
-        case shared::CommandKind::StartChannel:
+        case shared::CommandKind::StartChannel: {
+            if (g_channel.active) break;
             if (is_cd_active(session.castCdUntilMs, tickMs)) break;
+            const auto auth = build_auth_spell();
+            if (!auth.has_value()) break;
+            const SpellBlueprint& auth_spell = *auth;
             break_invisibility();
             g_channel = ChannelState{};
             g_channel.active = true;
-            g_channel.isBeam = command.spell.type == SpellType::Beam;
-            g_channel.isLightning =
-                command.spell.type == SpellType::Lightning;
+            g_channel.isBeam = auth_spell.type == SpellType::Beam;
+            g_channel.isLightning = auth_spell.type == SpellType::Lightning;
             g_channel.isAreaLightning =
-                g_channel.isLightning &&
-                command.spell.castType == CastType::Area;
+                g_channel.isLightning && auth_spell.castType == CastType::Area;
             g_channel.stopRequested = false;
             g_channel.elapsedSec = 0.0f;
             g_channel.lightningFramesUntilNext = 0;
             g_channel.lightningBoltsFired = 0;
-            g_channel.spell = command.spell;
+            g_channel.spell = auth_spell;
             g_channel.aimAngle = angle_between(origin, target);
             if (g_channel.isLightning) {
                 g_channel.minDurationSec = 0.23f;
@@ -4509,17 +4629,18 @@ void handle_command(void* game, void* player, PlayerSession& session,
                                                      : assets::kSfxLightningBeam);
             } else {
                 g_channel.ttlSec =
-                    command.spell.type == SpellType::Beam
-                        ? std::max(1.0f, command.spell.ttl) +
+                    auth_spell.type == SpellType::Beam
+                        ? std::max(1.0f, auth_spell.ttl) +
                               ::magicka::BeamDurationBonusSec(
                                   current_upgrade_profile())
                         : 4.0f;
                 g_channel.frameCounter = 0;
                 g_channel.soundTimer = 0.0f;
                 g_channel.lastOverchargeBonus = 0.0f;
-                play_channel_sounds(command.spell, true);
+                play_channel_sounds(auth_spell, true);
             }
             break;
+        }
         case shared::CommandKind::StopChannel:
             if (g_channel.active) {
                 if (g_channel.isLightning &&
@@ -4545,7 +4666,14 @@ void handle_command(void* game, void* player, PlayerSession& session,
             upgrades::try_respec(player_id, player);
             break;
         case shared::CommandKind::CastSpell:
-        default:
+        default: {
+            if (g_channel.active) {
+                end_active_channel();
+                break;
+            }
+            const auto auth = build_auth_spell();
+            if (!auth.has_value()) break;
+            const SpellBlueprint& auth_spell = *auth;
             if (command.magick.has_value()) {
                 const MagickType magick = *command.magick;
                 if (is_cd_active(session.castCdUntilMs, tickMs)) break;
@@ -4557,7 +4685,7 @@ void handle_command(void* game, void* player, PlayerSession& session,
                     break;
                 }
                 if (handle_magick(game, player, player_id, origin, target,
-                                  magick, command.spell, tickMs)) {
+                                  magick, auth_spell, tickMs)) {
                     if (magick != MagickType::Invisibility) {
                         break_invisibility();
                     }
@@ -4573,13 +4701,13 @@ void handle_command(void* game, void* player, PlayerSession& session,
                 }
                 break;
             }
-            if (command.spell.castType == CastType::Weapon) {
+            if (auth_spell.castType == CastType::Weapon) {
                 if (is_cd_active(session.castCdUntilMs, tickMs)) break;
                 break_invisibility();
-                player_state.imbuedSpell = command.spell;
+                player_state.imbuedSpell = auth_spell;
                 player_state.weaponImbued = true;
                 player_state.selfCastFlashUntilMs = tickMs + 350u;
-                player_state.selfCastElements = command.spell.elements;
+                player_state.selfCastElements = auth_spell.elements;
                 play_sound(assets::kSfxShieldSelf);
                 start_cast_cd(::magicka::WeaponImbueCooldownMs(
                                   current_gear_stats()),
@@ -4588,7 +4716,7 @@ void handle_command(void* game, void* player, PlayerSession& session,
             }
             {
                 const bool frozen_self =
-                    command.spell.castType == CastType::Self &&
+                    auth_spell.castType == CastType::Self &&
                     HasStatus(player_state.caster.statuses,
                               StatusEffects::Frozen);
                 if (!frozen_self &&
@@ -4596,27 +4724,28 @@ void handle_command(void* game, void* player, PlayerSession& session,
                     break;
                 }
                 break_invisibility();
-                switch (command.spell.castType) {
+                switch (auth_spell.castType) {
                     case CastType::Self:
-                        cast_self(game, player, player_id, origin, command.spell,
+                        cast_self(game, player, player_id, origin, auth_spell,
                                   tickMs);
                         break;
                     case CastType::Area:
                         cast_area(game, player, player_id, origin, target,
-                                  command.spell, tickMs);
+                                  auth_spell, tickMs);
                         break;
                     case CastType::Force:
                     default:
                         cast_force(game, player, player_id, origin, target,
-                                   command.spell, tickMs);
+                                   auth_spell, tickMs);
                         break;
                 }
                 start_cast_cd(::magicka::SpellCastCooldownMs(
-                                  command.spell.type, command.spell.castType,
+                                  auth_spell.type, auth_spell.castType,
                                   current_gear_stats()),
                               tickMs);
             }
             break;
+        }
     }
 }
 
@@ -4769,6 +4898,15 @@ void tick_unit_states(void* game, std::uint32_t tickMs) {
                             attacker_id = actP->unitId;
                         }
                         if (attacker != nullptr) {
+                            const std::uint8_t burn_act =
+                                (is_player_unit && player_sess != nullptr)
+                                    ? player_sess->actNo
+                                    : state.lastActNo;
+                            Point burn_pos{};
+                            const bool has_burn_pos =
+                                d2api::get_position(unit, burn_pos);
+                            ActiveCasterScope scope(attacker_id, burn_act,
+                                                    burn_pos, has_burn_pos);
                             SpellBlueprint burn{};
                             burn.type = SpellType::Projectile;
                             burn.elements = Elements::Fire;
@@ -4981,8 +5119,10 @@ void tick_weather_all(void* game, std::uint32_t tickMs) {
                         bolt.elements = Elements::Lightning;
                         bolt.damageByElement[4] = 1200.0f;
                         apply_direct_hit(game, player, unit, bolt, 1.0f, true, tickMs,
-                                         unit == player, MagickType::Thunderstorm);
-                        if (unit != player) {
+                                         unit == player, MagickType::Thunderstorm,
+                                         true, false, 0.0f, w.casterPlayerId);
+                        if (unit != player &&
+                            !is_town_protected_ally(w.casterPlayerId, unit)) {
                             d2api::knockback_unit(
                                 game, unit, origin,
                                 2.5f * ::magicka::KnockbackMultiplier(
@@ -5024,7 +5164,8 @@ void tick_weather_all(void* game, std::uint32_t tickMs) {
                     if (world::is_protected_from_rain(unit_key, actNo, upos)) continue;
                     if (segment_blocked_by_shield(spot, upos)) continue;
                     apply_direct_hit(game, player, unit, cold, 1.0f, true, tickMs,
-                                     unit == player, MagickType::Blizzard);
+                                     unit == player, MagickType::Blizzard, true,
+                                     false, 0.0f, w.casterPlayerId);
                 }
             }
         }
@@ -5058,8 +5199,10 @@ void tick_weather_all(void* game, std::uint32_t tickMs) {
                     if (world::is_protected_from_rain(unit_key, actNo, upos)) continue;
                     if (segment_blocked_by_shield(spot, upos)) continue;
                     apply_direct_hit(game, player, unit, meteor, 1.0f, true, tickMs,
-                                     unit == player, MagickType::MeteorShower);
-                    if (unit != player) {
+                                     unit == player, MagickType::MeteorShower,
+                                     true, false, 0.0f, w.casterPlayerId);
+                    if (unit != player &&
+                        !is_town_protected_ally(w.casterPlayerId, unit)) {
                         d2api::knockback_unit(
                             game, unit, spot,
                             2.2f * ::magicka::KnockbackMultiplier(
@@ -5170,8 +5313,9 @@ void tick_pending_impacts(void* game, std::uint32_t tickMs) {
             apply_direct_hit(game, player, unit, impact.spell,
                              impact.damageMult * momentum, true, tickMs,
                              unit == player, std::nullopt, true, false,
-                             impact.overchargeBonus);
-            if (impact.knockback && unit != player) {
+                             impact.overchargeBonus, impact.ownerPlayerId);
+            if (impact.knockback && unit != player &&
+                !is_town_protected_ally(impact.ownerPlayerId, unit)) {
                 d2api::knockback_unit(
                     game, unit, impact.knockOrigin,
                     2.0f * momentum * ::magicka::KnockbackMultiplier(
@@ -5225,7 +5369,7 @@ void tick_lightning_bursts(void* game, std::uint32_t tickMs) {
                                  burst.isArea, burst.castType, burst.range,
                                  burst.hitMultiplier, burst.angle,
                                  burst.remainingBursts, burst.overchargeBonus,
-                                 tickMs);
+                                 tickMs, burst.ownerPlayerId);
         --burst.remainingBursts;
     }
     g_lightning_bursts.erase(
@@ -5390,7 +5534,7 @@ void enforce_shield_barrier_on_player(void* game, PlayerSession& session,
     if (object.kind == shared::WorldObjectKind::ShieldSphere) {
         const bool crossed =
             session.hasPrevPos && ((prev_dist < r) != (cur_dist < r));
-        if (crossed || on_barrier) {
+        if (crossed || (on_barrier && std::fabs(cur_dist - r) <= 1.5f)) {
             blocked = true;
         }
     } else if (object.kind == shared::WorldObjectKind::ShieldDisc) {
@@ -5664,9 +5808,11 @@ void tick_world_objects(void* game, std::uint32_t tickMs) {
                         if (segment_blocked_by_shield(object.pos, pos)) continue;
                         apply_direct_hit(game, player, unit, blast, 1.0f, true,
                                          tickMs, unit == player, std::nullopt,
-                                         true, false, object.overchargeBonus);
+                                         true, false, object.overchargeBonus,
+                                         object.ownerId);
                         if (unit != player &&
-                            !HasElement(blast.elements, Elements::Life)) {
+                            !HasElement(blast.elements, Elements::Life) &&
+                            !is_town_protected_ally(object.ownerId, unit)) {
                             d2api::knockback_unit(
                                 game, unit, object.pos,
                                 2.2f * ::magicka::KnockbackMultiplier(
@@ -5715,9 +5861,11 @@ void tick_world_objects(void* game, std::uint32_t tickMs) {
                             fire.elements = Elements::Fire;
                             fire.damageByElement[3] = 240.0f * kStatusInterval;
                             apply_direct_hit(game, player, unit, fire, 1.0f,
-                                             true, tickMs, unit == player);
+                                             true, tickMs, unit == player,
+                                             std::nullopt, true, false, 0.0f,
+                                             object.ownerId);
                         }
-                    } else {
+                    } else if (!is_town_protected_ally(object.ownerId, unit)) {
                         state.caster.statuses |= StatusEffects::Greased;
                     }
                 }
@@ -5733,7 +5881,8 @@ void tick_world_objects(void* game, std::uint32_t tickMs) {
                         const float d = std::hypot(
                             static_cast<float>(pos.x - object.pos.x),
                             static_cast<float>(pos.y - object.pos.y));
-                        if (d > 0.6f) {
+                        if (d > 0.6f &&
+                            !is_town_protected_ally(object.ownerId, unit)) {
                             const float angle = angle_between(pos, object.pos);
                             const float step = (unit == player) ? 0.65f : 1.15f;
                             const Point pull = point_at(pos, angle, step);
@@ -5747,7 +5896,8 @@ void tick_world_objects(void* game, std::uint32_t tickMs) {
                         const bool was_alive_unit = !d2api::is_dead(unit);
                         apply_direct_hit(game, player, unit, arcane, 1.0f, true,
                                          tickMs, unit == player,
-                                         MagickType::Vortex);
+                                         MagickType::Vortex, true, false, 0.0f,
+                                         object.ownerId);
                         if (was_alive_unit && unit != player &&
                             d2api::is_dead(unit)) {
                             object.radius = std::min(10.0f, object.radius + 0.6f);
@@ -5857,7 +6007,8 @@ void tick_world_objects(void* game, std::uint32_t tickMs) {
                     }
                     apply_direct_hit(game, player, unit, pulse, 0.35f, true,
                                      tickMs, unit == player, std::nullopt, true,
-                                     false, object.overchargeBonus);
+                                     false, object.overchargeBonus,
+                                     object.ownerId);
                 }
                 if (!has_lightning_wall) {
                     d2api::create_missile(game, player, object.pos,
@@ -6380,6 +6531,12 @@ void on_tick(const ServerTickContext& context) {
                                    return b.ownerPlayerId == leaver_id;
                                }),
                 g_lightning_bursts.end());
+            std::vector<std::uint32_t> leaver_hit_groups;
+            for (const PendingImpact& p : g_pending_impacts) {
+                if (p.ownerPlayerId == leaver_id && p.hitGroupId != 0u) {
+                    leaver_hit_groups.push_back(p.hitGroupId);
+                }
+            }
             g_pending_impacts.erase(
                 std::remove_if(g_pending_impacts.begin(),
                                g_pending_impacts.end(),
@@ -6387,6 +6544,10 @@ void on_tick(const ServerTickContext& context) {
                                    return p.ownerPlayerId == leaver_id;
                                }),
                 g_pending_impacts.end());
+            for (std::uint32_t gid : leaver_hit_groups) {
+                g_impact_hit_groups.erase(gid);
+            }
+            world::clear_player_speed_tracking(leaver_id);
             upgrades::remove_player(leaver_id);
             net::server_remove_player_inbox(leaver_id);
             it = g_players.erase(it);
@@ -6449,8 +6610,11 @@ void on_tick(const ServerTickContext& context) {
             upgrades::ensure_loaded_and_sync(client.unitId, client.pPlayer,
                                              context.gameFrame);
             if (!d2api::is_dead(client.pPlayer) && sess.hasPos) {
-                ActiveCasterScope scope(sess.unitId, sess.actNo, sess.pos, true);
                 for (std::size_t i = 0; i < inbox.commands.size() && i < 8u; ++i) {
+                    if (d2api::is_dead(client.pPlayer)) break;
+                    if (!d2api::get_position(client.pPlayer, sess.pos)) break;
+                    ActiveCasterScope scope(sess.unitId, sess.actNo, sess.pos,
+                                            true);
                     handle_command(context.pGame, client.pPlayer, sess,
                                    sess.pos, inbox.commands[i], context.tickMs);
                 }
@@ -6572,11 +6736,6 @@ void on_tick(const ServerTickContext& context) {
 }
 
 void on_reset() {
-    for (auto& entry : g_players) {
-        if (entry.second.pPlayer != nullptr) {
-            world::revert_player_speed(entry.second.pPlayer, entry.first);
-        }
-    }
     world::clear_all_states();
 
     g_players.clear();

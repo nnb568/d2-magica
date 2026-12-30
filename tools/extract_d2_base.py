@@ -117,6 +117,13 @@ def main() -> int:
             data = read_from_archive(mpqcli, archive, entries[key])
             if data is None:
                 continue
+            if len(data) != PALETTE_SIZE:
+                print(
+                    f"  warning: {archive.name}: {key} is {len(data)} bytes "
+                    f"(expected {PALETTE_SIZE}), skipping",
+                    file=sys.stderr,
+                )
+                continue
             output.parent.mkdir(parents=True, exist_ok=True)
             output.write_bytes(data)
             providers[key] = archive.name

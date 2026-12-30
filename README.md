@@ -13,7 +13,7 @@
 ![Multiplayer](https://img.shields.io/badge/Multiplayer-1%E2%80%938p%20TCP%2FIP-4b3b8f?style=flat-square)
 [![License](https://img.shields.io/badge/License-MIT-2ea043?style=flat-square)](LICENSE)
 
-[Features](#features) · [Controls](#controls) · [Compatibility](#compatibility--recommended-stack) · [Installation](#installation) · [Multiplayer](#multiplayer-tcpip--lan) · [FAQ](#troubleshooting--faq) · [Building from Source](#building-from-source)
+[Gameplay & Screenshots](#gameplay--screenshots) · [Features](#features) · [Controls](#controls) · [Compatibility](#compatibility--recommended-stack) · [Installation](#installation) · [Multiplayer](#multiplayer-tcpip--lan) · [FAQ](#troubleshooting--faq) · [Building from Source](#building-from-source)
 
 </div>
 
@@ -25,6 +25,39 @@
 
 > [!NOTE]
 > **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 156 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
+
+## Gameplay & Screenshots
+
+https://github.com/user-attachments/assets/a5020b9e-22e4-428f-b068-8a4f3b193fea
+
+<sub><b>34s gameplay highlight (720p with sound):</b> Arcane+Fire Mines, Fire Spray &amp; Area Nova, Shield Barrier beam reflection, <code>WET</code> + Lightning self-shock, Self-Heal, Charged Earth Boulder, Wards, Haste afterimage trail, Chain Lightning, and Arcane+Lightning / Arcane+Fire beams.</sub>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/screenshot_grimoire.jpg" alt="Magicka Grimoire UI and Ice-Fire Mines" />
+      <br />
+      <sub><b>Magicka Grimoire &amp; Elemental Mines</b> — Native D2 skill tree replacement with 3D Stone Armor and Ice/Fire barrier mines</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/screenshot_beam_reflect.jpg" alt="Arcane-Fire Beam reflecting off a Shield Barrier" />
+      <br />
+      <sub><b>Shield Barrier &amp; Beam Reflection</b> — Reflecting an Arcane+Fire beam off a placed Shield wall</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/screenshot_fire_nova.jpg" alt="Area Fire Nova and 3D Stone Armor" />
+      <br />
+      <sub><b>Area Fire Nova &amp; 3D Stone Armor</b> — 5-element Fire Area blast in Cold Plains with active Stone Armor</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/screenshot_grease_fire.jpg" alt="Burning Grease fire patch and status effects" />
+      <br />
+      <sub><b>Burning Grease &amp; Statuses</b> — Classic D2 fire sprites on ignited Grease, <code>BURN</code> status, and Magick bar</sub>
+    </td>
+  </tr>
+</table>
 
 ## Features
 

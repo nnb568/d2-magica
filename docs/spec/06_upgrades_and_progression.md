@@ -23,14 +23,11 @@ Design specification for character progression in `d2-magica`. The primary goal 
 
 ## 2. Point Economy and Auto-Scaling Rebalance
 
-### Adjusting `enemy_damage_scale`
-Previously in `src/server/spell_world.cpp`, all level-based damage growth lived inside auto-scaling:
-- Previous formula: `0.028 × 1.073^(lvl − 1)` (`10.4×` at lvl 85).
+### Auto-Scaling Curve (`enemy_damage_scale`)
+To keep Nightmare and Hell balanced once upgrade multipliers (`2.5×–3.3×`) are applied, base level scaling in `src/server/spell_world.cpp` uses a gentler curve (`1.058`, reduced from the pre-upgrade `1.073` baseline):
+- **Baseline formula:** `enemy_damage_scale(lvl) = 0.028 × 1.058^(lvl − 1)`.
 
-Simply multiplying upgrades (`2.5×–3.3×`) on top of `1.073` would break Nightmare and Hell. Therefore, part of the growth moves from passive auto-scaling into the **upgrade system**:
-- **Target baseline:** `enemy_damage_scale(lvl) = 0.028 × 1.058^(lvl − 1)`.
-
-| Level | Old Baseline (`1.073`) | New Baseline (`1.058`, Rank 0) | Specialized Build (with upgrades) | Uninvested Element Share |
+| Level | Pre-Upgrade (`1.073`) | Current Baseline (`1.058`, Rank 0) | Specialized Build (with upgrades) | Uninvested Element Share |
 |---:|---:|---:|---:|---:|
 | 1 | 0.028 | 0.028 | 0.028 (`1.0×`) | 100% |
 | 20 | 0.107 | 0.082 | ~0.123 (`1.5×`) | 67% |
@@ -104,16 +101,13 @@ Upgrading a Form boosts **any** elements cast through it, letting players build 
 
 ## 5. Tab 2 — "Magicks" (Grimoire)
 
-### Should Magicks Have Upgradable Stats? Analysis & Recommendation
+### Design: Pure Grimoire (0/1) + Auto-Synergy with Elements
 
-Choosing between "unlock only" vs. "also rank up Magick stats" is pivotal for balance:
-- Giving Magicks 10–20 ranks either **starves the skill point budget** or creates **broken utilities** (permanent Invisibility, absurd Haste speed, endless Meteor Shower).
-- Leaving combat Magicks (`Thunderbolt`, `Conflagration`, `Blizzard`, `Meteor Shower`) completely unscaled would make them fall off in Hell.
+Rather than giving Magicks 10–20 separate stat ranks (which would starve the skill-point budget or create broken utility durations), Magicks follow Diablo II's "1-point wonder" model while combat Magicks scale automatically with Element mastery:
 
-#### Recommended Solution: **Pure Grimoire (0/1) + Auto-Synergy with Elements**
 1. **Every Magick costs exactly 1 skill point to unlock (`0 → 1`)** once its tier's level requirement is met.
 2. While a Magick is sealed (`Rank 0`), pressing `Space` on its sequence fails (`kSfxMagickFail`) and the HUD hides the `[SPACE] <Magick>` prompt (the sequence can still be cast as a normal spell via RMB/MMB).
-3. **Utility Magicks** (`Teleport`, `Haste`, `Rain`, `Nullify`, `Grease`, `Invisibility`, `Fear`, `Revive`) work at **100% power immediately for 1 point** — classic Diablo II "1-point wonders".
+3. **Utility Magicks** (`Teleport`, `Haste`, `Rain`, `Nullify`, `Grease`, `Invisibility`, `Fear`, `Revive`) work at **100% power immediately for 1 point**.
 4. **Combat Magicks automatically inherit Element bonuses from Tab 1** (plus base `enemy_damage_scale`), requiring no separate stat ranks:
    - `Thunderbolt`, `Thunderstorm`, `Chain Lightning` → inherit `100%` of `Lightning` bonus
    - `Conflagration`, `Napalm` → `100%` of `Fire` bonus
@@ -122,13 +116,9 @@ Choosing between "unlock only" vs. "also rank up Magick stats" is pivotal for ba
    - `Tornado`, `Wave` → `50% Earth + 50% Water`
    - `Vortex`, `Propp's Party Plasma` → `100% Arcane`
 
-> [!TIP]
-> **Optional "Deep Grimoire (0/3)" Mode (if players want to invest directly into favorite Magicks):**
-> If playtesting shows demand for directly upgrading specific Magicks, allow **2 extra ranks (max 3/3)** strictly on selected Magicks with hard caps:
-> - **Strictly 1/1 (unlock only):** `Teleport`, `Nullify`, `Revive`, `Corporealize`, `Portal`, `Crash To Desktop`.
-> - **Optional 2/3 and 3/3 (examples):** `Haste` (`10 s → 13 s → 16 s`, no extra FRW cap), `Rain` (`17.5 s → 22 s → 26 s`), `Grease` (`R=4 → 5 → 6`, TTL `12 → 16 → 20 s`), `Invisibility` (`12 s → 16 s` + `+25%` first strike out of stealth), `Thunderbolt` (`+20% / +40%` damage and arc radius `4 → 5 → 6`), `Conflagration`/`Blizzard`/`Meteor Shower` (`+20% / +40%` damage, `+15%` duration).
->
-> **Recommendation for launch:** ship the **clean 0/1 + Auto-Synergy model** — simpler, fairer to the point budget, and guaranteed not to break D2 balance.
+> [!NOTE]
+> **Possible Future Extension — "Deep Grimoire (0/3)":**
+> Selected non-binary Magicks could optionally support 2 extra capped ranks (e.g., `Haste`/`Rain`/`Grease`/`Invisibility` duration or `Thunderbolt`/`Conflagration`/`Blizzard`/`Meteor Shower` damage), keeping `Teleport`, `Nullify`, `Revive`, `Corporealize`, `Portal`, and `Crash To Desktop` strictly `1/1`. The current build ships the cleaner `0/1 + Auto-Synergy` model.
 
 ### Magick Unlock Tiers (Paced to Diablo II Acts)
 
@@ -246,39 +236,36 @@ So classic D2 loot (Shako, Vipermagi, Griffon's Eye, Death's Fathom, Eschuta's T
 
 To avoid hitting `Skills.txt` binary constraints (rigid 30-skill class grid and risk of conflicting with D2 tables), the system is implemented completely in C++ on top of the existing client ↔ server architecture.
 
-### 1. Pure Core (`src/core/`)
-- New `UpgradeProfile` struct (POD, ~64 bytes, no Windows/D2 dependencies):
+### 1. Pure Core (`src/core/upgrades.{hpp,cpp}`)
+- `UpgradeProfile` struct (POD, no Windows/D2 dependencies):
   - `std::array<std::uint8_t, 8> elementRanks{}` (0..10)
   - `std::array<std::uint8_t, 6> formRanks{}` (0..10)
   - `std::array<std::uint8_t, 6> passiveRanks{}` (0..5)
-  - `std::uint64_t unlockedMagicksMask = 0` (bitmask for all 34 Magicks; optionally `std::array<std::uint8_t, 34>` in 0/3 mode)
-- Calculation helpers in `src/core/magicka_core.cpp`:
-  - `EvaluateUpgradeMultipliers(const UpgradeProfile&, const SpellBlueprint&, SoftSkillBonuses)`
-  - `IsMagickUnlocked(const UpgradeProfile&, MagickType)`
-  - `MagickRequiredLevel(MagickType)`
-  - `QueueSpeedPenaltyPerSlot(const UpgradeProfile&)` (`0.12f - 0.01f * swiftRank`)
-- Full unit test coverage in `src/tests/test_core.cpp` (no Wine/D2).
+  - `std::uint64_t unlockedMagicksMask = 0` (bitmask for all 34 Magicks)
+- Calculation helpers in `src/core/upgrades.cpp`:
+  - `ElementDamageMultiplier`, `FormDamageMultiplier`, `MagickPowerMultiplier`, `MultiElementPiercePct`
+  - `OverchargeBonus`, `OverchargeManaCost`, `ManaShieldAbsorbRatio`, `CastCooldownScale`
+  - `IsMagickUnlocked`, `IsMagickImplemented`, `MagickRequiredLevel`, `ArcanumRequiredLevel`
+  - `QueueSpeedPenaltyPerSlotPct`, `SerializeUpgradeProfile`, `DeserializeUpgradeProfile`
+- Covered by unit tests in `src/tests/test_core.cpp` (no Wine/D2).
 
-### 2. Synchronization (`src/shared/cast_bridge.hpp`)
-- `CastBridge` carries a snapshot of the live `UpgradeProfile` + `unspentSkillPoints` (server to client) and `CommandKind::AllocateUpgrade` / `CommandKind::RespecUpgrades` commands (client to server).
+### 2. Synchronization (`src/shared/cast_bridge.hpp`, `src/shared/net_protocol.{hpp,cpp}`)
+- `CastBridge` and `S2C_UpgradeState` carry a snapshot of the live `UpgradeProfile` + `unspentSkillPoints` (server to client) and `CommandKind::AllocateUpgrade` / `CommandKind::RespecUpgrades` commands (client to server).
 - The client (`input_hook.cpp` + `hud_hook.cpp`) checks `IsMagickUnlocked` before showing the `[SPACE] <Magick>` HUD prompt and on `Space` press. The server (`spell_executor.cpp`) re-validates unlock status and level.
 
-### 3. Server and Persistence (`src/server/`)
+### 3. Server and Persistence (`src/server/upgrade_store.{hpp,cpp}`, `src/shared/net_transport.cpp`)
 - **Skill point currency:** read and deducted directly from native `STAT_NEWSKILLS` (`id = 5`, via `D2COMMON_GetUnitStat` / `D2COMMON_AddUnitStat`). Quest reward points and D2 level-ups are picked up automatically.
-- **Progress persistence:** sidecar file `game/save/<CharName>.magicka.json` (schema version + ranks + Magick bitmask). Saved in the `D2GAME_SaveGame` hook (`0x2C830`, already verified in `offsets/d2_113c_verified.md`), loaded on the character's first tick. Leaves the binary `.d2s` format untouched and stays 100% compatible with PlugY.
-- **Respec:** reset button inside the Grimoire window (and/or PlugY Respec integration) clears `UpgradeProfile` and refunds spent points to `STAT_NEWSKILLS` with an upper-bound check against character level and quests (anti-dupe safeguard).
+- **Progress persistence:** client-side sidecar file `save/<CharName>.magicka.json` (schema version + ranks + Magick bitmask), loaded via `C2S_ProfileHello` and saved atomically on the character owner's machine when `S2C_UpgradeState` signals an update. Leaves the binary `.d2s` format untouched and stays 100% compatible with PlugY and multiplayer.
+- **Respec:** reset button inside the Grimoire window clears `UpgradeProfile` and refunds spent points to `STAT_NEWSKILLS` with an upper-bound check against character level and quests (anti-dupe safeguard).
 - **Combat hooks:**
-  - `spell_world.cpp`: updated base `0.028 * pow(1.058, lvl - 1)`, shield HP with `Shield` bonus, `Swift Invocation` inside `update_player_speed`.
+  - `spell_world.cpp`: base `0.028 * pow(1.058, lvl - 1)`, shield HP with `Shield` bonus, `Swift Invocation` inside `update_player_speed`.
   - `spell_executor.cpp`: element/form/passive multipliers in `apply_direct_hit`, element inheritance for combat Magicks in `handle_magick`, reading D2 stats (`passive_*_mastery`, `passive_*_pierce`, `FCR`, `Energy`).
-  - `damage_hook.cpp`: overkill damping on shield/armor break (`Aegis Reflex`).
+  - `damage_hook.cpp`: overkill damping on shield/armor break (`Aegis Reflex`) and Mana Shield redirection.
 
-### 4. User Interface (`src/client/`)
-- New module `src/client/upgrade_ui.{hpp,cpp}`, invoked from `hud_hook.cpp` (rendering via `D2GFX_DrawRectangle`, `D2GFX_DrawCellContext`, `D2WIN_DrawText`) and `input_hook.cpp` (intercepting mouse clicks and `T`/`K` while the panel is open).
-- Reuses existing element icons from `elements.dc6` and VFX atlases; in the "Magicks" tab, displays each recipe directly as a row of mini element icons.
-- HUD indicator next to the queue: `[T] +N` whenever the player has unspent skill points.
+### 4. User Interface (`src/client/upgrade_ui.{hpp,cpp}`)
+- `src/client/upgrade_ui.{hpp,cpp}` replaces the native Sorceress skill tree (`UI_SKILL`, opened via `T`/`K`), invoked from `hud_hook.cpp` (rendering via `D2GFX_DrawRectangle`, `D2GFX_DrawCellContext`, `D2WIN_DrawText`) and `input_hook.cpp` (intercepting mouse clicks and `T`/`K` while the panel is open).
+- Uses `grimoire_back.dc6`, `grimoire_icons.dc6`, and `buysellbtn.dc6`, plus `elements.dc6` recipes in tooltips and the Magick wheel.
 
-### 5. Phased Rollout Plan
-1. **Phase 1 (Core & Balance):** `UpgradeProfile` in `src/core/`, new `1.058` curve, unit tests in `test_core`, plumbing through `CastBridge`, `.magicka.json` save/load.
-2. **Phase 2 (Grimoire UI):** 3-tab panel (`Skills` / `Magicks` / `Arcanum`), `STAT_NEWSKILLS` deduction, Respec, filtering `[SPACE]` by unlocked Magicks.
-3. **Phase 3 (Combat Integration):** hook up element/shield/form multipliers, `Elemental Convergence` (pierce), `Catalyst Mastery`, `Swift Invocation`, `Aegis Reflex`, and Magick synergies.
-4. **Phase 4 (D2 Depth):** integrate `+Skills` (Soft Points), `FCR`, `Energy`, `passive_*_mastery/pierce`, remaining Magicks (`Revive`, `Corporealize`, `Time Warp`, `Summon*`), and optional "Grimoire Page" drops.
+### 5. Implementation Status
+- **Implemented:** Core `UpgradeProfile` and `1.058` scaling curve, 3-tab Grimoire UI (`Skills` / `Magicks` / `Arcanum`), `STAT_NEWSKILLS` integration, Respec, client-side `<CharName>.magicka.json` persistence, full combat/passive/gear wiring (`+Skills` soft points, `FCR`, `Energy`/Overcharge/Mana Shield, `passive_*_mastery/pierce`), and 14 playable Magicks.
+- **Planned:** Remaining 20 Magicks (`Revive`, `Corporealize`, `Time Warp`, `Summon*`, DLC Magicks — tracked in [04_magicks.md](04_magicks.md)) and optional "Grimoire Page" boss drops.

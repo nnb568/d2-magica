@@ -3,8 +3,8 @@
 C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`) implementing the combat system, status effects, Magicks, and original assets of Magicka 1.
 
 ## Key Paths and Assets
-- `game/` — symlink to a local dev copy of D2 1.13c + PlugY 14.03 (mind exact casing of `Patch_D2.mpq`).
-- Standalone playable game build — clean portable D2 1.13c + mod directory (Linux Wine + Windows portable), created and updated via `./install.sh` (configurable via `--release-dir <path>` or `D2_MAGICKA_RELEASE_DIR`; no dev logs, dumps, or sources; `cp --reflink=auto` on Btrfs; two-way `save/` sync).
+- `game/` — local dev copy (or symlink) of D2 1.13c + PlugY 14.03 (mind exact casing of `Patch_D2.mpq`).
+- Standalone playable game build — clean portable D2 1.13c + mod directory (Linux Wine + Windows portable), created and updated via `./install.sh` (configurable via `--release-dir <path>` or `D2_MAGICKA_RELEASE_DIR`; no dev logs, dumps, or sources; `cp --reflink=auto`; two-way `save/` sync).
 - `scripts/` — launchers (`play.sh` with optional Linux `.desktop` entry installation on first run, and `Play.bat` for Windows) and GitHub Releases packager (`package_release.sh` → `dist/d2-magica-<ver>.zip`) + icon `assets_d2/icon.png`.
 - `installer/` — universal user installers for the release ZIP (`Install.bat` + `install.ps1` for Windows, `install.sh` for Linux/Wine/Steam Deck, `README.txt`) with D2 1.13c verification, `copy` mode (default), and `in-place` mode (with backup and uninstaller).
 - `dist/` — built release archives for GitHub Releases (`d2-magica-<ver>.zip` + `.sha256`, in `.gitignore`).
@@ -92,7 +92,7 @@ C++ DLL mod for Diablo II: LoD 1.13c (32-bit Windows PE, `i686-w64-mingw32-g++`)
 - `docs/spec/04_magicks.md` — complete table of all 34 Magicks (23 base + 11 DLC), recipes, effects, and port status.
 - `docs/spec/05_vfx_hud_and_d2_adaptations.md` — 2D adaptation for D2, DC6 VFX atlases, `CastBridge`, HUD, `Missiles.txt` (`ClientSend=1`), and SFX.
 - `docs/spec/06_upgrades_and_progression.md` — design specification for the upgrade system ("Skills", "Magicks", "Arcanum" tabs), D2 progression curve rebalancing, and rollout plan.
-- `docs/CHANGELOG_STATE.md` — summaries of recent development sessions, open audit items, and known bugs.
+- `docs/CHANGELOG_STATE.md` — development changelog and open items.
 - `docs/CODE_INDEX.md` — section and function table of contents with line numbers for large C++ files (>300 lines).
 
 ## Source Map (`src/`)

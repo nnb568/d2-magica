@@ -13,7 +13,7 @@ usage() {
 usage: package_release.sh [options]
 
 Build and package a standalone Diablo II: Magicka release ZIP.
-  --version <ver>   release version/tag (default: git tag or v0.1.0)
+  --version <ver>   release version/tag (default: git tag or v0.1.2)
   --out-dir <dir>   output directory (default: <repo>/dist)
   --no-build        skip native cmake build of build/MagickaMod.dll
   --skip-tests      skip native test_core build and run
@@ -67,7 +67,7 @@ while (($# > 0)); do
 done
 
 if [[ -z "$VERSION" ]]; then
-  VERSION="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || echo v0.1.0)"
+  VERSION="$(git -C "$ROOT" describe --tags --exact-match 2>/dev/null || echo v0.1.2)"
 fi
 if [[ ! "$VERSION" =~ ^[A-Za-z0-9._-]+$ || "$VERSION" == *".."* || "$VERSION" == -* ]]; then
   echo "error: invalid version: $VERSION" >&2

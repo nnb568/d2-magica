@@ -1,6 +1,6 @@
 # Spell Forms and Combinations — Magicka 1
 
-Classes and behavior are verified against `Magicka.exe`; where sources diverge, mechanics, controls, and feedback follow the audit of the original game.
+Classes and behavior are verified against `Magicka.exe`; where sources diverge, mechanics, controls, and feedback follow observed original game behavior.
 
 ## Form Priority (`Spell.GetSpellType()`)
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Install MagickaMod.dll and D2 data assets into the dev game directory and
-# build/update a standalone game release with auto-updated wineprefix.
+# Developer sync script: installs MagickaMod.dll and D2 data assets into ./game
+# and maintains a standalone dev/playable copy with an auto-updated wineprefix.
+# (For end-user release installation, use installer/install.sh.)
 # Idempotent; never touches game/save/ or game/PlugY.ini.
 set -euo pipefail
 
@@ -13,12 +14,14 @@ usage() {
   cat <<'EOF'
 usage: install.sh [-n|--dry-run] [--no-build] [--dev-only] [--release-dir <path>] [-h|--help]
 
-Install MagickaMod.dll and D2 data assets into the game directory and maintain
-a standalone release directory (Linux Wine + Windows portable).
+Developer sync script: install MagickaMod.dll and D2 data assets into ./game
+and maintain a standalone playable copy (Linux Wine + Windows portable).
+For end-user release installation, use installer/install.sh instead.
   -n, --dry-run            show actions without changing anything
   --no-build               skip the cmake auto-build of build/MagickaMod.dll
-  --dev-only               only update ./game, skip release maintenance
-  --release-dir <path>     release directory (default: ~/games/Diablo II - Magicka)
+  --dev-only               only update ./game, skip standalone copy maintenance
+  --release-dir <path>     standalone copy path (default: $D2_MAGICKA_RELEASE_DIR
+                           or ~/games/Diablo II - Magicka)
   -h, --help               show this help and exit
 EOF
 }

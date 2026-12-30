@@ -21,8 +21,6 @@
 
 **Diablo II: Magicka** is a 32-bit C++ DLL mod for **Diablo II: Lord of Destruction 1.13c**. Combine elements into custom spells, cast them as beams, projectiles, shields, armors, wards, or weapon imbuements, and fight solo or with up to 8 players in native TCP/IP multiplayer.
 
-> Design and engineering documentation is available in [`docs/`](docs/) — see [Documentation](#documentation).
-
 > [!WARNING]
 > **Very Early Prototype:** This mod is in a super early experimental stage. It has **not** been tested beyond the first couple of locations — and honestly, it hasn't been thoroughly tested even there. Expect bugs, crashes, balance issues, and rough edges. Use **Copy mode** (default) and back up your `save/` folder before trying it.
 
@@ -201,7 +199,7 @@ This runs the unit tests, builds `build/MagickaMod.dll`, and creates `dist/d2-ma
 Design and engineering docs live in [`docs/`](docs/) and [`offsets/`](offsets/):
 
 - [`docs/magicka_spec.md`](docs/magicka_spec.md) — specification index, `src/` mapping, and implementation status
-- [`docs/CHANGELOG_STATE.md`](docs/CHANGELOG_STATE.md) — recent session summaries, open audit items, and known issues
+- [`docs/CHANGELOG_STATE.md`](docs/CHANGELOG_STATE.md) — development changelog and known open items
 - [`docs/CODE_INDEX.md`](docs/CODE_INDEX.md) — section and function index with line numbers for large C++ files
 - [`docs/spec/`](docs/spec/) — detailed element, spell, status, Magick, VFX, and progression specs
 - [`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md) — verified Diablo II 1.13c offsets, ordinals, and structure layouts

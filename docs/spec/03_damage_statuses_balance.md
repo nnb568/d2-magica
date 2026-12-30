@@ -67,7 +67,7 @@ Cap `Defines.MAX_STATUS_MAGNITUDE=3.0` (Wet and Steamed: `1.0`). Wet does not de
 
 Implementation: `src/server/spell_world.cpp`, `src/server/spell_executor.cpp`.
 
-- Enemy damage: `enemy_damage_scale=0.028*1.073^(lvl-1)` (`lvl` clamped to 1..99); fallback when level is unavailable: `clamp(maxHp/1500,0.028,15.0)`.
+- Enemy damage: `enemy_damage_scale=0.028*1.058^(lvl-1)` (`lvl` clamped to 1..99; rebalanced from the earlier `1.073` curve to accommodate the upgrade system — see [06_upgrades_and_progression.md](06_upgrades_and_progression.md)); fallback when level is unavailable: `clamp(maxHp/1500,0.028,15.0)`.
 - Self-damage: `self_damage_scale=clamp(maxHp/1000,0.04,3.0)`; used for self-damage and player unit type.
 - Elemental damage and direct Life healing in `apply_direct_hit` apply the corresponding scale/multiplier; periodic Healing also scales by `80*interval*self_damage_scale(maxHp)`.
 - Self Shield/Stone/Ice/IcedEarth HP scale as `500/1500/900/1500 * self_damage_scale`; Personal Shield decays at `shieldMaxHp*0.2/s` (i.e. `100*scale HP/s`).

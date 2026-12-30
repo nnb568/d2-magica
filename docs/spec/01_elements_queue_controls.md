@@ -1,6 +1,6 @@
 # Elements, Queue, and Controls — Magicka 1
 
-Verified against decompilation of `assets_raw/bin/Magicka.exe`. For mechanics, controls, and feedback, the original game audit takes precedence over Magickapedia.
+Verified against `Magicka.exe`. Where wiki documentation diverges, observed original game behavior takes precedence over Magickapedia.
 
 ## Elements (`Magicka.Elements`)
 

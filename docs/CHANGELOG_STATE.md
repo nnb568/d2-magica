@@ -1,6 +1,6 @@
-# Development State — Recent Sessions
+# Development Changelog & Open Items
 
-Concise record of completed work and remaining gaps; does not replace `docs/magicka_spec.md`.
+Concise record of implemented milestones and remaining open items; complements `docs/magicka_spec.md`.
 
 ## RMB Walk Fix & Authentic Magicka 1 Push VFX (`Shift+RMB` / `RMB`)
 
@@ -24,13 +24,12 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
   - Updated `README.md`: removed redundant hero logo below the banner, unified all badges to `flat-square`, fixed test count (`151` → `156`), replaced relative `../../issues/new` link with explicit `/issues/new/choose`, clarified PlugY prerequisite, `cd d2-magica-vX.Y.Z` step, `PlugY.ini` `[LAUNCHING]` `Param=-direct -txt`, gitignored `assets_d2/data/` requirement for `package_release.sh`, legal disclaimer wording, and added `Credits & Acknowledgments`.
   - Added `Gameplay & Screenshots` showcase to `README.md`: embedded a trimmed 32.9s 720p gameplay highlight MP4 (with game audio, hosted via GitHub `user-attachments` so Git history stays lean) and a 2×2 gallery of four `1280×720` screenshots in `docs/media/` (`screenshot_grimoire.jpg`, `screenshot_beam_reflect.jpg`, `screenshot_fire_nova.jpg`, `screenshot_grease_fire.jpg`).
   - Synced `installer/README.txt` (`Arcana` → `Arcanum`, added `Shift + Right Mouse Button` Area cast and mouse-wheel Magick cycling, updated Uninstall and Disclaimer).
-  - Removed machine-specific paths and local tool mentions from `AGENTS.md`, `docs/CODE_INDEX.md`, and `docs/CHANGELOG_STATE.md`.
 - **Build, packaging, CI & templates (`CMakeLists.txt`, `scripts/package_release.sh`, `.github/workflows/ci.yml`, `.gitattributes`, `.gitignore`, `.github/`):**
   - Added `$<$<CONFIG:Release>:-Wl,-s>` in `CMakeLists.txt` to strip static MinGW CRT DWARF debug sections from Release `MagickaMod.dll` (preserving `_Init@0` / `_Release@0` exports) and excluded `sound_manifest.json` from staged release ZIPs.
   - Hardened `.github/workflows/ci.yml` (`main`-only push + `workflow_dispatch`, `concurrency`, ASan+UBSan `test_core` pass, PE export & no-DWARF checks, `py_compile`, `retention-days: 14`).
   - Added `.gitattributes`, `.github/ISSUE_TEMPLATE/{config.yml,feature_request.md}`, `.github/PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md`, and `SECURITY.md`.
 
-## Full Security, Concurrency, Gameplay & Tooling Audit Remediation (60 Findings)
+## Security, Concurrency, Gameplay & Tooling Hardening
 
 - **Network authority, protocol & persistence (`src/shared/cast_bridge.hpp`, `src/shared/net_protocol.cpp`, `src/shared/net_transport.{hpp,cpp}`, `src/server/upgrade_store.cpp`, `src/core/upgrades.cpp`):**
   - Made `C2S_CastCommand` strictly server-authoritative: clients now transmit only raw cast intent (`castType`, clamped `charge`, 1–5 `queueSlots`), and both decoder and `spell_executor` reconstruct `SpellBlueprint` via `EvaluateSpell` (with Magick recipe verification and hard count/HP/TTL/radius caps).
@@ -47,20 +46,20 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 - **Build, CI, installers, launchers & Python tools (`CMakeLists.txt`, `.github/workflows/ci.yml`, `install.sh`, `installer/*`, `scripts/*`, `tools/*.py`):**
   - Defaulted `CMAKE_BUILD_TYPE=Release` (`-O3 -DNDEBUG`) in `CMakeLists.txt`, `ci.yml`, `install.sh`, and `package_release.sh`; hardened `ci.yml` (`permissions: contents: read`, SHA-pinned actions, `persist-credentials: false`, `$RUNNER_TEMP`, strict `PE32 executable.*\(DLL\)` check).
   - Fixed `installer/install.sh` broken `find_ci()`, added `.magicka_backup/.initialized` sentinel and pre-existing file backup/config preservation in `installer/install.{sh,ps1}`, fixed `Uninstall_Magicka.bat` `xcopy /R /H` error handling, added bidirectional containment checks for copy mode, replaced GNU `awk` `IGNORECASE=1` with POSIX `tolower()`, fixed `awk` `<` stdin redirection, `mktemp`, `.desktop` & `user.reg` escaping, `Install.bat` `:argloop`, `package_release.sh` `--version` validation, `Param` `-direct`+`-txt` checks, path-traversal/bounds/staging fixes in `tools/*.py`, and moved `/tmp` tool defaults to `$XDG_CACHE_HOME/d2-magica`.
-- **Verification:** `test_core` expanded to **156/156** (clean under `-O2` and `ASan+UBSan`), Release 32-bit `MagickaMod.dll` built cleanly with **0 warnings** under strict MinGW flags (`-Wshadow`, `-Wformat=2`, etc.), `bash -n`, dry-runs, and `py_compile` all passed; removed stray untracked `Coll` file.
+- **Verification:** `test_core` expanded to **156/156** (clean under `-O2` and `ASan+UBSan`), Release 32-bit `MagickaMod.dll` built cleanly with **0 warnings** under strict MinGW flags (`-Wshadow`, `-Wformat=2`, etc.), `bash -n`, dry-runs, and `py_compile` all passed.
 
 ## GitHub Publication Prep and Universal Release Installer
 
 - **Separating source tree and release package (`scripts/package_release.sh`, `.gitignore`, `.github/workflows/ci.yml`):**
-  - Removed temporary `vids/` captures (~186 MB) and rebuilt a clean Git history (`main` branch contains only source code, scripts, documentation, and `assets_d2/icon.png`; local `assets_d2/data/` and `./install.sh` dev workflow remain unchanged).
+  - Separated the source tree from compiled assets (`main` branch contains only source code, scripts, documentation, and `assets_d2/icon.png`; compiled assets are shipped in release archives).
   - Added `scripts/package_release.sh`: runs native `test_core` (`151/151`), rebuilds `build/MagickaMod.dll`, and packages `dist/d2-magica-<ver>.zip` + `.sha256` with mod-only files (DLL, `AnimData.d2`, `CHARS/`, the 5 modified `.txt` tables `CharStats`/`Missiles`/`MonStats`/`Sounds`/`States`, `missiles/magicka/`, `sfx/magicka/`, `ui/magicka/`, launchers, universal installers, `LICENSE`, `README.txt`) — without a single vanilla Diablo II or PlugY file.
   - Added GitHub Actions workflow `.github/workflows/ci.yml` (runs `test_core`, MinGW cross-build of `MagickaMod.dll`, PE32 and `bash -n` script checks, artifact upload).
 - **Universal installers (`installer/Install.bat`, `installer/install.ps1`, `installer/install.sh`, `installer/README.txt`):**
   - Work on top of any existing **Diablo II: LoD 1.13c** install on Windows (auto-detection via registry) and Linux/Wine/Steam Deck (`--game-dir`), verifying `D2Client.dll` version (`1.0.13.60`), offering two modes (`copy` by default — isolated copy leaving vanilla D2 untouched; `in-place` — backup in `.magicka_backup/` and auto-generated `Uninstall_Magicka.bat` / `uninstall_magicka.sh`), clean idempotent `PlugY.ini` patching (appending `|MagickaMod.dll` to `DllToLoad`, `-direct -txt` to `Param`, clearing `excel/*.bin`), and PlugY 14.03 guidance if missing.
 - **GitHub documentation and artwork (`README.md`, `LICENSE`, `docs/media/`, `.github/ISSUE_TEMPLATE/bug_report.md`):**
-  - Added `README.md` (hero banner `docs/media/banner.jpg` `1280×640`, logo `docs/media/logo.png`, refreshed icon `assets_d2/icon.png`, badges, PlugY/D2GL/D2FPS/SGD2FreeRes compatibility table, controls, Releases installation, TCP/IP multiplayer, FAQ, building from source, `docs/` links, disclaimer), `LICENSE` (MIT for code and scripts), and bug report template.
+  - Added `README.md` (hero banner `docs/media/banner.jpg` `1280×640`, refreshed icon `assets_d2/icon.png`, badges, PlugY/D2GL/D2FPS/SGD2FreeRes compatibility table, controls, Releases installation, TCP/IP multiplayer, FAQ, building from source, `docs/` links, disclaimer), `LICENSE` (MIT for code and scripts), and bug report template.
 
-## Adaptive Perimeter Stone Bastion for `StoneArmor` Enemies (Option 2)
+## Adaptive Perimeter Stone Bastion for `StoneArmor` Enemies
 
 - **Problem:** the legacy `kEliteStoneBase` in `vfx_frozen.dc6` drew an opaque 3D wizard-shaped shell (`96×112`) over every enemy, completely burying small/medium mobs (skeletons) inside a brown sack while large mobs and bosses wore a tiny pebble on their belly, and tile coordinates `(u.x, u.y)` caused visible armor lag during movement. The player's 3D armor (`vfx_armor_{stone,ice,both}.dc6`) was left unchanged.
 - **Native sprite petrification and dimensions from `MonStats2.txt` (`tools/patch_d2_tables.py`, `assets_d2/data/global/excel/States.txt`, `src/shared/magicka_assets.hpp`, `src/shared/monster_flags.hpp`):**
@@ -137,28 +136,28 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 ## 3D Rendering of Armor (`StoneArmor`/`IceArmor`/`IcedEarthArmor`) and Freezing (`Frozen`) in Blender
 
 - **Render pipeline (`tools/build_armor_vfx.py`, `src/shared/armor_sprites.hpp`):**
-  - Extracted original Magicka 1 3D meshes: skinned `assets_raw/Content/Models/Effects/combined_armor.xnb` (same 28-bone wizard skeleton; subpart 0 — stone armor `rock01_0`+`rock_0`, subpart 1 — ice spikes `ice_barrier00_0`+`ice_barrier01_0`) and faceted ice crystal `assets_raw/Content/Models/Effects/ice.xnb`.
+  - Extracted original Magicka 1 3D meshes: skinned `combined_armor.xnb` (same 28-bone wizard skeleton; subpart 0 — stone armor `rock01_0`+`rock_0`, subpart 1 — ice spikes `ice_barrier00_0`+`ice_barrier01_0`) and faceted ice crystal `ice.xnb`.
   - Rendered in headless Blender Cycles with the exact same isometric camera/lighting (`render_wizard_d2.py`, `96×112` crop, pivot `48,91`) and `ShaderNodeHoldout` on the wizard mesh (physically occluding rear plates/spikes and casting shadows onto armor), then packed into the cross-Act palette (`1..224`, `0` forbidden `225..254` indices):
     - `vfx_armor_stone.dc6`, `vfx_armor_ice.dc6`, `vfx_armor_both.dc6` — `544` frames each (`16` linear directions × `34` pose frames across `TN`/`NU`/`WL`/`RN`/`SC`/`GH`).
     - `vfx_frozen.dc6` — `16` frames (`4` 3D `Frozen` crystals for the player, `4` compact ones for monsters, `8` standalone stone shells for `StoneArmor` elites).
 - **Sub-pixel pose sync and client rendering (`src/d2/d2_113c.hpp`, `src/client/vfx_sprites_atlas.{hpp,cpp}`, `src/client/vfx_renderer.cpp`):**
-  - Verified against `game/D2Common.dll` and added ordinals `GetUnitClientX` (`#10651`) and `GetUnitClientY` (`#11142`), plus confirmed reading `pPath+0x64` (`bDirection` → `((bDir + 2) >> 2) & 15`), `UnitAny+0x10` (`dwMode`), and `UnitAny+0x44` (`dwGfxFrame >> 8`) with `+8 px` Y sub-tile centering.
+  - Verified against `D2Common.dll` and added ordinals `GetUnitClientX` (`#10651`) and `GetUnitClientY` (`#11142`), plus confirmed reading `pPath+0x64` (`bDirection` → `((bDir + 2) >> 2) & 15`), `UnitAny+0x10` (`dwMode`), and `UnitAny+0x44` (`dwGfxFrame >> 8`) with `+8 px` Y sub-tile centering.
   - `draw_world_vfx` and `draw_player_status_vfx` now anchor player visuals to sub-pixel coordinates (no tile snapping while running) and draw pose-synced 3D armor `StoneArmor`/`IceArmor`/`IcedEarthArmor` (`draw_mode=5`); `draw_unit_status_effects` replaced the flat blue `Frozen` rectangle with a translucent 3D ice crystal (`draw_mode=1`) for both players and enemies, and `draw_enemy_defense_vfx` replaced the flat brown elite circle with a 3D stone shell.
   - All 4 new DC6 slots lazy-load and free cleanly in `atlas::unload` (`exit_game_hook` / DLL unload); `MagickaMod.dll` built, `test_core` 141/141, deployed via `./install.sh`.
 
-## Tactical Mobs Magicka × Diablo II (Phases A, B, and C)
+## Tactical Mobs Magicka × Diablo II
 
 - **Pure core and unit tests (`src/core/monster_tactics.{hpp,cpp}`, `CMakeLists.txt`, `src/tests/test_core.cpp` — 141/141):**
-  - **Phase A (Undead inversion, `Steam` split, and bidirectional statuses):** `EvaluateSteamSplit` splits `Steam` damage evenly `50% Fire + 50% Magic` (removing the universal `dwMagDamage` bypass); `EvaluateUndeadModifiers` turns `Life` (`W`) into damage against Undead (`1.15×`, `1.25×` vs `HighUndead`, no `Healing` HoT) and cuts `Arcane` (`S`) to `0.35×` on regular Undead and `0.15×` + `0.25×` heal on `HighUndead`/Elite Undead; `DetermineIncomingPlayerStatus` inflicts `Burning`/`Cold`/`Poisoned`/`Wet` on the player from unblocked elemental/water mob hits (respecting `2% MaxHP` thresholds, shields, and player wards).
-  - **Phase B (Elite wards/armor + `Burning` anti-regen):** `ComputeEliteInitialDefenses` and `ApplyEnemyWardAndArmor` equip Champions/Uniques/Bosses with visible elemental wards (driven by `anEnchants`: `Fire`/`Cold`/`Lightning`/`MagicResistant`/`SpectralHit`/`Ghostly` — `-80%` to own element and `+45..50%` vulnerability to its opposite, without false boosts on dual `Fire+Cold` wards) and breakable `StoneArmor`/`PersonalShield` shells (`StoneArmor`: Lightning pierces at `1.25×`, Earth/Ice break at `2.2×`/`2.8×` vs `Frozen`; `PersonalShield`: `Magic/Arcane` breaks at `1.5×`). `Nullify` (`S-E`) suppresses enemy wards for `8 s`, instantly shatters `PersonalShield`, and strips `50%` off `StoneArmor`. `EvaluateMonsterRegenPerSec` + HP regen clamping under `Burning` brings Troll/Elite regeneration counterplay via Fire.
-- **Phase C (`tools/patch_d2_tables.py`, `assets_d2/data/global/excel/MonStats.txt`, `src/shared/monster_flags.hpp`):**
+  - **Undead inversion, `Steam` split, and bidirectional statuses:** `EvaluateSteamSplit` splits `Steam` damage evenly `50% Fire + 50% Magic` (removing the universal `dwMagDamage` bypass); `EvaluateUndeadModifiers` turns `Life` (`W`) into damage against Undead (`1.15×`, `1.25×` vs `HighUndead`, no `Healing` HoT) and cuts `Arcane` (`S`) to `0.35×` on regular Undead and `0.15×` + `0.25×` heal on `HighUndead`/Elite Undead; `DetermineIncomingPlayerStatus` inflicts `Burning`/`Cold`/`Poisoned`/`Wet` on the player from unblocked elemental/water mob hits (respecting `2% MaxHP` thresholds, shields, and player wards).
+  - **Elite wards/armor + `Burning` anti-regen:** `ComputeEliteInitialDefenses` and `ApplyEnemyWardAndArmor` equip Champions/Uniques/Bosses with visible elemental wards (driven by `anEnchants`: `Fire`/`Cold`/`Lightning`/`MagicResistant`/`SpectralHit`/`Ghostly` — `-80%` to own element and `+45..50%` vulnerability to its opposite, without false boosts on dual `Fire+Cold` wards) and breakable `StoneArmor`/`PersonalShield` shells (`StoneArmor`: Lightning pierces at `1.25×`, Earth/Ice break at `2.2×`/`2.8×` vs `Frozen`; `PersonalShield`: `Magic/Arcane` breaks at `1.5×`). `Nullify` (`S-E`) suppresses enemy wards for `8 s`, instantly shatters `PersonalShield`, and strips `50%` off `StoneArmor`. `EvaluateMonsterRegenPerSec` + HP regen clamping under `Burning` brings Troll/Elite regeneration counterplay via Fire.
+- **Monster resistance archetypes (`tools/patch_d2_tables.py`, `assets_d2/data/global/excel/MonStats.txt`, `src/shared/monster_flags.hpp`):**
   - Idempotent `patch_monstats` assigns negative elemental vulnerabilities (`-30%..-40%`) and moderate thematic resists (`35%..75%`) across D2 monster archetypes on Normal/Nightmare (Fire↔Cold, Ltng↔Phys, Ghost Phys→Magic, Armored/Bone→Ltng) and softens hard binary Hell immunities (`100..250%` → `85%`, leaving boss/trap `>=500` untouched).
   - Auto-generates `src/shared/monster_flags.hpp` (`734` entries for `hcIdx 0..733`, including exact `0x03` for `hUndead`).
 - **Server, bridge, and visuals (`src/server/d2_server_api.hpp`, `spell_world.{hpp,cpp}`, `spell_executor.cpp`, `src/shared/cast_bridge.hpp`, `src/client/vfx_renderer.cpp`, `offsets/d2_113c_verified.md`):**
   - Verified by disassembling `D2Game.dll`/`D2Common.dll`: `UnitAny+0x14` (`MonsterData*`), `+0x16` (`fSuperUnique/fChamp/fBoss/fMinion`), `+0x1C` (`anEnchants[9]`), and `dwTxtFileNo == hcIdx`.
   - Fixed `prune_stale_unit_states` (previously wiped all monster states once per second) — tick-aware pruning now preserves statuses and damaged armor on living enemies.
   - Added enemy ward rings at feet, flashing broken ring under `Nullify`, `StoneArmor`/`PersonalShield` sprites, and compact `26×3` durability bar in `UnitStatusVisual` and `draw_enemy_defense_vfx`.
-- **Live Wine playtest (`-w -direct -txt`):** freshly generated `monstats.bin` (`311220` B) loaded cleanly; Blood Moor and Cold Plains confirmed killing Zombies with `Life` beams, `Arcane` resistance, Fallen `Cold` vulnerability/persistent freeze, `Cold Ward` and golden `PersonalShield` visuals on Cold Plains Uniques, and zero errors in `magicka_mod.log`/`D2261224.txt`.
+- **Live Wine playtest (`-w -direct -txt`):** freshly generated `monstats.bin` (`311220` B) loaded cleanly; Blood Moor and Cold Plains confirmed killing Zombies with `Life` beams, `Arcane` resistance, Fallen `Cold` vulnerability/persistent freeze, `Cold Ward` and golden `PersonalShield` visuals on Cold Plains Uniques, and zero errors in `magicka_mod.log`.
 
 ## D2 Mana Integration (`V`-Toggled Overcharge + Mana Shield) and Canonical Magicka 1 Cooldowns
 
@@ -175,7 +174,7 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 - **Client playtest fixes (`src/d2/d2_113c.hpp`, `src/client/hud_hook.cpp`, `src/client/upgrade_ui.cpp`):** fixed natural D2 rain detection (added `D2Client` `EnvParticlePool=0x11BF68` and `IsSnowing=0x11BF78`, checking `!IsSnowing && (EnvParticlePool>0 || RainParticlePool>0)`), fixed Grimoire tooltip overlapping the Life Orb at 640×480 (`bottom_margin=108` when `left<120`).
 - **Lightning channeling (quick click vs hold) and `1×A..5×AAAAA` scaling (`src/core/magicka_core.cpp`, `src/server/spell_executor.cpp`, `src/client/vfx_renderer.cpp`, `src/tests/test_core.cpp` — 141/141):** enabled `IsChanneled` for `SpellType::Lightning` (`Force` and `Area`); quick click stops after `0.23 s` (2 Force / 6 Area bolts), holding sustains up to `0.99 s` (8 Force / 24 Area) with live cursor aiming and `200 ms × FCR` post-channel CD; `lightning_d2_range` scales range with stacks `1..5` (Force `7.8..15.0`, Area `5.0..8.6`, Weapon `8.05..13.85`) and chain jumps (`2 + stacks + extra`), while `draw_lightning_bolt` scales core thickness (`1px` -> `3px`), `Beams.xnb` halo, amplitude, branch count/length, and hit flash by `arc.stackCount`. Live-verified under Wine (`1×A` vs `5×AAAAA`, `50 ms` tap vs `1.0 s` hold turning East->North).
 
-## Full Code and `Magicka.exe` Parity Audit (P0/P1/P2 Fixes)
+## Code and `Magicka.exe` Parity Pass
 
 - **Core and upgrades (`src/core/magicka_core.cpp`, `src/core/upgrades.{hpp,cpp}`, `src/shared/cast_bridge.hpp`, `src/tests/test_core.cpp` — 126/126):**
   - Fixed inverted FCR formula in `ChargeTimeScale`, added `Poison` mastery, clamped negative mastery/ranks, added Form soft-skills, `Blizzard` Ice synergy, `IceShardSpreadScale(Dexterity)`, and forward-compatible JSON parser.
@@ -195,7 +194,7 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 ## Canonical Ice and Stone Walls (`E+QR`, `E+QR+S/W`, `E+D`) per `Barrier.cs`
 
 - **Barrier lifetime and HP (`src/core/magicka_core.{hpp,cpp}`, `src/tests/test_core.cpp`):**
-  - Verified against decompiled `Magicka.GameLogic.Entities.Barrier` from `assets_raw/bin/Magicka.exe`: pure ice walls (`Shield + Ice`, no `Earth`) last exactly **`1.0 s × IceMagnitude`** (`1 s` / `2 s` / `3 s` / `4 s`), while stone and mixed `Earth + Ice` walls have `HP = (1 + Earth) × 500` with natural decay of `50 HP/s` (`10 HP` every `0.2 s`).
+  - Verified against decompiled `Magicka.GameLogic.Entities.Barrier` from `Magicka.exe`: pure ice walls (`Shield + Ice`, no `Earth`) last exactly **`1.0 s × IceMagnitude`** (`1 s` / `2 s` / `3 s` / `4 s`), while stone and mixed `Earth + Ice` walls have `HP = (1 + Earth) × 500` with natural decay of `50 HP/s` (`10 HP` every `0.2 s`).
   - Added constants `balance::WallHpDecayPerSecond = 50.0f` and `balance::IceWallLifetimePerStack = 1.0f`, plus 2 new unit tests in `test_core` (122 total).
 - **Auto-detonation on expiry, spawn impact, and priority fixes (`src/server/spell_world.hpp`, `src/server/spell_executor.cpp`):**
   - In `tick_world_objects()`, when `IceWall`/`StoneWall` hits `ttlSec <= 0` or `hp <= 0`, `trigger_wall_explosion(..., from_expiry)` fires: walls infused with `Arcane` or `Life` (`E+QR+S`, `E+QR+W`, `E+D+S`, `E+D+W`) auto-detonate with full AoE blast/healing (radius `>= 5.0`) and `0.08 s` chain cascade across adjacent segments — both on timer expiry and on damage destruction. Pure `E+QR` / `E+D` simply shatter on expiry with shards and SFX.
@@ -226,7 +225,7 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 
 - **Clear, unclipped descriptions (`src/client/upgrade_ui.cpp`):**
   - Replaced fixed `char[48]` buffers and static `92 px`-tall `draw_tooltip` with heap-free `append_wrapped(...)` word-wrapping by font width (`text_width`), dynamic frame height, and widened `wchar_t wbuf[240]` buffers.
-  - **Tab 3 (`Arcanum Mastery`):** rewrote all 6 passive tooltips with live `Current` / `Next` readouts and explicit caps (`Elemental Convergence` with 2/3/4-element examples and `100%+` immunity note, `Catalyst Mastery` with exact `Wet`/`Frozen`/`Greased` multipliers and `Cold/Freeze` duration, `Swift Invocation` showing 5-slot penalty, `Aegis Reflex` with `2s` self-cleanse buff, `Grimoire Savant` without invented cast animation delay — option 1: `+4%/rank` Magick power and duration, `Arcane Channeling` with live bonus from current `Max Mana` and `Arcane Ch.` readout on the bottom strip).
+  - **Tab 3 (`Arcanum Mastery`):** rewrote all 6 passive tooltips with live `Current` / `Next` readouts and explicit caps (`Elemental Convergence` with 2/3/4-element examples and `100%+` immunity note, `Catalyst Mastery` with exact `Wet`/`Frozen`/`Greased` multipliers and `Cold/Freeze` duration, `Swift Invocation` showing 5-slot penalty, `Aegis Reflex` with `2s` self-cleanse buff, `Grimoire Savant` granting `+4%/rank` Magick power and duration without artificial cast delay, `Arcane Channeling` with live bonus from current `Max Mana` and `Arcane Ch.` readout on the bottom strip).
   - **Tabs 1 and 2 (`Elemental Skills`, `Magick Grimoire`):** wired descriptions and secondary effects for all 8 elements (incl. `(+N gear)` for soft points), 6 forms, and 14 implemented Magicks (with synergy formula/elements and recipes), plus distinct lock-reason prompts (`Maximum rank reached` / `Already unlocked` / `Requires character level X` / `Need 1 unspent Skill Point`).
 - **Server fixes (`src/server/spell_world.cpp`, `src/server/spell_executor.cpp`):**
   - **`aegisBuffTimerSec`:** added timer decrement in `tick_unit_states` (previously the `+10% speed / -15% dmg` buff lasted forever), reset in `nullify_all()`, and `AegisOverkillMitigation` in the Friendly Fire personal shield break path (`apply_direct_hit`, `isSelf`).
@@ -252,7 +251,7 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 ## Instant Movement Speed Update (`velocitypercent`) and Magicka 1 `Haste` VFX
 
 - **Fix for cached D2 path velocity (`src/d2/d2_113c.hpp`, `src/server/spell_world.{hpp,cpp}`, `src/shared/cast_bridge.hpp`, `src/server/spell_executor.cpp`, `src/client/hud_hook.cpp`):**
-  - Disassembly of `game/D2Common.dll` and `game/D2Client.dll` verified `D2Common #10819` (`UNITS_UpdateAnimRateAndVelocity(pUnit, file, line)`, `RVA 0x33110`, `ret 0x0C`), which refreshes `pUnit->wAnimSpeed` (`+0x4C`) and calls `PATH_SetVelocity` (`#10488`, updating `pPath->dwVelocity` `+0x7C`, `dwMaxVelocity` `+0x84`, and recalc flag `pPath+0x38 = 0x0F`).
+  - Disassembly of `D2Common.dll` and `D2Client.dll` verified `D2Common #10819` (`UNITS_UpdateAnimRateAndVelocity(pUnit, file, line)`, `RVA 0x33110`, `ret 0x0C`), which refreshes `pUnit->wAnimSpeed` (`+0x4C`) and calls `PATH_SetVelocity` (`#10488`, updating `pPath->dwVelocity` `+0x7C`, `dwMaxVelocity` `+0x84`, and recalc flag `pPath+0x38 = 0x0F`).
   - Previously `update_player_speed` only modified stat `67` (`velocitypercent`) server-side without calling `#10819` or updating the client unit, so queue slowdown / Haste only took effect after stopping and re-clicking. Now `#10819` runs server-side whenever `target` changes (and on rollback), and `targetVelocityPercent` is published in `PlayerHudSnapshot` and synced each frame by `sync_player_velocity` on the client — speed changes apply immediately mid-run.
 - **`Haste` VFX — authentic white wizard silhouettes (`tools/build_haste_vfx.py`, `src/shared/haste_sprites.hpp`, `src/client/vfx_sprites_atlas.{hpp,cpp}`, `src/client/vfx_renderer.cpp`, `src/server/spell_executor.cpp`):**
   - Frame-by-frame review of Magicka 1 footage confirmed there are no rainbow trails, smoke, ovals, or yellow rings in the original — behind a running wizard, a **pure white translucent additive silhouette of the wizard** echoes directly (subtle green/blue tint in video comes solely from additive blending of white over grass/crystal).
@@ -268,7 +267,7 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
   - Found the cause of the 3-second hiss after quick clicks: `kSfxPrecharge` (`Spells_spell_projectile_precharge.wav`, 3.00 s) fired immediately on `WM_RBUTTONDOWN` and could not be stopped. It now triggers only after a genuine hold (`>= 180` ms).
   - Swapped the heavy 1.94 s bass blast `kSfxIceForce` (`4817`) on `IceShard` launch for crisp `kSfxIceProjectile` (`4820`, `Spells_spell_ice_projectile.wav`).
 
-## Video Audit (`vids/`): Elemental Walls, Stone Destruction/Blasts, Ice Needles, D2 Palette, and `ShieldDisc`
+## Elemental Walls, Stone Destruction/Blasts, Ice Needles, D2 Palette, and `ShieldDisc`
 
 - **Cross-Act palette (`tools/vfx_dc6_lib.py`):** restricted `FastPalette._lut` quantization to shared indices `1..224` instead of `1..255`. In `units_pal.dat` indices `225..254` are zero, whereas in Act 1 (`act1_pal.dat`) index `225` is bright magenta `(252,0,128)`, causing dark stone/wall edges to glow hot pink; all 3 atlases now have `0` Act-dependent indices (`>=225`).
 - **Redrawn wall and ice-needle sprites (`tools/build_magicka_vfx.py`):**
@@ -331,21 +330,21 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 ## Upgrade System and 3-Tab Grimoire
 
 - Added specification [06_upgrades_and_progression.md](spec/06_upgrades_and_progression.md) and pure core `src/core/upgrades.{hpp,cpp}` (+23 tests in `test_core`, 120 tests total, 0 failures).
-- Added server store `src/server/upgrade_store.{hpp,cpp}`: reads/spends native D2 skill points (`STAT_NEWSKILLS`), reads D2 gear stats (`+Skills`, `FCR`, `MaxMana`, `STR`, `passive_*_mastery/pierce`), persists sidecar `game/save/<CharName>.magicka.json` (flushed on `D2GAME_SaveGame` and every allocation/respec), and guards Respec against point duping.
+- Added server store `src/server/upgrade_store.{hpp,cpp}`: reads/spends native D2 skill points (`STAT_NEWSKILLS`), reads D2 gear stats (`+Skills`, `FCR`, `MaxMana`, `STR`, `passive_*_mastery/pierce`), persists sidecar `save/<CharName>.magicka.json` (flushed on `D2GAME_SaveGame` and every allocation/respec), and guards Respec against point duping.
 - Wired combat progression in `spell_world.cpp` and `spell_executor.cpp`: rebalanced damage curve (`1.073 → 1.058`), Element multipliers (`Steam`/`Ice` inherit `Water`), Forms, Arcanum passives (`Elemental Convergence` resist pierce, `Catalyst Mastery`, `Swift Invocation`, `Aegis Reflex`, `Grimoire Savant`, `Arcane Channeling`), locked Magick gating, 1-weather / 1-`Vortex` caps, and 1.5 s `Thunderbolt` micro-cooldown.
 - Implemented native D2 skill tree replacement (`src/client/upgrade_ui.{hpp,cpp}`, `hud_hook.cpp`, `input_hook.cpp`): hooks `D2CLIENT_DrawSkillTreeCall` (`0xC3B3B` → `0x78F20`), binds to `UIVar_Game[0x04]` (`UI_SKILL`, opened via native `T`, `+` button by the mana orb, mini-panel, or `K`), renders authentic 320×432 stone panel `grimoire_back.dc6` + 102 iron icons `grimoire_icons.dc6` + `buysellbtn.dc6` (`[X]` / `Reset`), right-side stone tabs (`Elemental Skills`, `Magick Grimoire`, `Arcanum Mastery`), D2 tooltips, hit-testing strictly inside the right panel (left screen half and Character Sheet `C` work like vanilla D2), and DC6 unloading in `exit_game_hook`/`uninstall_hud_hook`.
 - Fixed UTF-16 D2 text calls and text/icon alignment in the Grimoire; improved availability highlights, tooltip width, and reset confirmation positioning.
 - Added `tools/build_grimoire_ui.py`: builds `grimoire_back.dc6` (16 frames) and `grimoire_icons.dc6` (102 frames: normal/pressed/dim) from native MPQ DC6s and `elements.dc6`.
 - Connected `upgrades::ensure_loaded_and_sync`, `upgrades::on_reset`, and `AllocateUpgrade`/`RespecUpgrades` command handling in `src/server/spell_executor.cpp` (without them, `UpgradeSnapshot` did not sync `STAT_NEWSKILLS` or player level to the Grimoire, and upgrade/reset clicks never reached `upgrade_store`).
 
-## `02a95fc4` — Magicka VFX sprites
+## Magicka VFX Sprites
 
 - Added DC6 pipeline `tools/build_magicka_vfx.py` + `tools/vfx_dc6_lib.py`; builds `vfx_beams.dc6`, `vfx_particles.dc6`, and `vfx_world.dc6`.
 - Added frame definitions `src/shared/vfx_sprites.hpp` and atlas loader/renderer `src/client/vfx_sprites_atlas.{hpp,cpp}`.
 - Extended `cast_bridge.hpp` with 15 `CastEffectKinds` and VFX channels; `vfx_renderer.cpp` renders sprites while keeping procedural fallbacks.
 - `hud_hook.cpp` calls `unload_sprites` on game exit and hook uninstall.
 
-## `08ba3b46` — Friendly Fire, Healing, Balance
+## Friendly Fire, Healing, and Balance
 
 - Fixed self-cast Life (instant full heal) and Healing HoT: timer/scaling via `healingTickAccum`.
 - Enemy damage scaled by level: `0.028 × 1.073^(lvl−1)`, `kStatLevel=12`; self-damage scaled by HP: `clamp(maxHp/1000, 0.04, 3.0)`.
@@ -360,4 +359,3 @@ Concise record of completed work and remaining gaps; does not replace `docs/magi
 - Of 34 Magicks (23 base + 11 DLC), 20 are only matched in `magicka_core.cpp`; 14 are executed in `spell_executor.cpp`.
 - In-game SFX completeness and accuracy still need full verification; having `D2CLIENT_PlaySound_I` wired does not alone prove full coverage.
 - `Missiles.txt` for custom missiles `685..703` already has `ClientSend=1` and vanilla `CelFile`; whenever adding new missiles, verify `CelFile` / `NumDirections` / `AnimLen` alignment.
-- `Archive.zip` in the repository root is an untracked file.

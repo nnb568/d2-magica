@@ -34,12 +34,12 @@ Every server-spawned missile must set `ClientSend=1` in `Missiles.txt`. `CelFile
 
 ## 3. Current VFX Pipeline
 
-- `tools/build_magicka_vfx.py` together with `tools/vfx_dc6_lib.py` extracts/processes Magicka textures, builds DC6 sheets, and generates the frame table `src/shared/vfx_sprites.hpp` for three atlases: `vfx_beams.dc6`, `vfx_particles.dc6`, and `vfx_world.dc6` in `data\global\ui\magicka\`.
-- `elements.dc6` is a separate HUD queue icon sheet loaded by `hud_hook.cpp`; it is not one of the three VFX atlases.
-- `src/client/vfx_sprites_atlas.hpp/.cpp` lazily loads the three sheets via `D2CLIENT_LoadUiImage_I`, selects frames, and draws DC6 sprites via D2GFX.
-- `src/shared/cast_bridge.hpp` carries visual data between server and client: `ActiveBeamVisual`, `LightningArcVisual`, `WorldObjectVisual`, `CastEffectVisual`, `SoundEvent`, player HUD state, and `ClientInputSnapshot`. The actual player state struct is `PlayerHudSnapshot`.
-- `CastEffectVisual` supports 15 kinds: SprayPuff, EarthBoulder, MagmaBoulder, IceBoulder, IceShard, ElementBolt, AreaNova, ImpactBurst, FirePillar, MeteorFall, BlizzardShard, TornadoFunnel, TeleportFlash, LightningImpact, WeaponWave.
-- `vfx_renderer.cpp` draws beams, lightning arcs, world objects, cast effects, Rain, and statuses with DC6 sprites. If the beam sheet is unavailable, procedural rendering (lines/geometry) remains as a fallback; other procedural primitives also serve as fallbacks for parts of the visuals.
+- `tools/build_magicka_vfx.py` together with `tools/vfx_dc6_lib.py` extracts/processes Magicka textures, builds DC6 sheets, and generates `src/shared/vfx_sprites.hpp` for the three core atlases (`vfx_beams.dc6`, `vfx_particles.dc6`, `vfx_world.dc6`) in `data\global\ui\magicka\`. Additional specialized pipelines produce `vfx_haste.dc6` (`tools/build_haste_vfx.py`), `vfx_ground_fire.dc6` (`tools/build_ground_fire_vfx.py`), `vfx_enemy_stone.dc6` (`tools/build_enemy_stone_vfx.py`), and 3D armor/frozen atlases `vfx_armor_{stone,ice,both}.dc6` + `vfx_frozen.dc6` (`tools/build_armor_vfx.py`).
+- `elements.dc6` is a separate HUD queue icon sheet loaded by `hud_hook.cpp`.
+- `src/client/vfx_sprites_atlas.hpp/.cpp` lazily loads all 10 DC6 atlas slots via `D2CLIENT_LoadUiImage_I`, selects frames, and draws DC6 sprites via D2GFX.
+- `src/shared/cast_bridge.hpp` carries visual data between server and client: `ActiveBeamVisual`, `LightningArcVisual`, `WorldObjectVisual`, `CastEffectVisual`, `SoundEvent`, player HUD state (`PlayerHudSnapshot`), and `ClientInputSnapshot`.
+- `CastEffectVisual` supports 17 kinds: `SprayPuff`, `EarthBoulder`, `MagmaBoulder`, `IceBoulder`, `IceShard`, `ElementBolt`, `AreaNova`, `ImpactBurst`, `FirePillar`, `MeteorFall`, `BlizzardShard`, `TornadoFunnel`, `TeleportFlash`, `LightningImpact`, `WeaponWave`, `PushArea`, `PushForce`.
+- `vfx_renderer.cpp` draws beams, lightning arcs, world objects, cast effects, Rain, and statuses with DC6 sprites. If a sprite sheet is unavailable, procedural rendering (lines/geometry) remains as a fallback.
 - `unload_sprites()` frees loaded CellFiles on game exit and HUD hook teardown; the HUD separately frees `elements.dc6`.
 
 ## 4. Railgun: 2D Beam Crossing

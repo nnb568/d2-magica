@@ -7,7 +7,7 @@ labels: bug
 ## Bug Report
 
 ### Mod version / tag
-<!-- e.g. v0.1.1 -->
+<!-- e.g. v0.1.2 -->
 
 ### OS
 <!-- Windows / Linux (Wine) / Steam Deck -->

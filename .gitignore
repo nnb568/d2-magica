@@ -16,7 +16,6 @@ assets_d2/palettes/
 tools/D2Template/
 tools/unxwb/
 offsets/ref/
-.commandcode/
 
 # Runtime logs, editor & OS caches
 *.log

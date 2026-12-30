@@ -25,6 +25,9 @@
 
 > Russian design documentation is available in [`docs/`](docs/) — see [Documentation](#documentation).
 
+> [!NOTE]
+> **AI-Assisted ("Vibe-Coded") Project:** The codebase, asset pipeline scripts, installers, documentation, and repository artwork were largely written with AI coding agents under human direction, playtesting, and iterative review. All Diablo II 1.13c offsets are verified against real binaries ([`offsets/d2_113c_verified.md`](offsets/d2_113c_verified.md)) and core logic is covered by 151 automated unit tests in CI — still, expect quirks, use **Copy mode** (default), and keep backups of your `save/` folder.
+
 ## Features
 
 - **8 Elements, 5-Slot Spell Queue** — Water (`Q`), Life (`W`), Shield (`E`), Cold (`R`), Lightning (`A`), Arcane (`S`), Earth (`D`), Fire (`F`). Elements fuse into Steam and Ice, and opposite elements annihilate each other.

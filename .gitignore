@@ -1,0 +1,26 @@
+# Local game installation, Wine prefix, and raw extracted source assets
+game
+wineprefix/
+assets_raw/
+
+# Build & release artifacts
+build/
+dist/
+
+# Compiled / extracted game assets (shipped in GitHub Releases, not Git history)
+assets_d2/data/
+assets_d2/palettes/
+!assets_d2/icon.png
+
+# Third-party reference & tool caches
+tools/D2Template/
+tools/unxwb/
+offsets/ref/
+.commandcode/
+
+# Runtime logs & Python caches
+*.log
+*.bin
+__pycache__/
+*.pyc
+.DS_Store

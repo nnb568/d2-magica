@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-i686 cmake make
+
+      - name: Run native unit tests
+        run: |
+          g++ -std=c++17 -O2 -Isrc \
+            src/core/magicka_core.cpp \
+            src/core/upgrades.cpp \
+            src/core/monster_tactics.cpp \
+            src/shared/net_protocol.cpp \
+            src/tests/test_core.cpp \
+            -o /tmp/d2_magicka_test_core
+          /tmp/d2_magicka_test_core
+
+      - name: Cross-build MagickaMod.dll
+        run: |
+          cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw32-toolchain.cmake
+          cmake --build build -j"$(nproc)"
+
+      - name: Verify PE32 DLL
+        run: |
+          file build/MagickaMod.dll | grep -q "PE32"
+
+      - name: Syntax-check shell scripts
+        run: |
+          bash -n install.sh installer/install.sh scripts/play.sh scripts/package_release.sh
+
+      - name: Upload DLL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MagickaMod-dll
+          path: build/MagickaMod.dll

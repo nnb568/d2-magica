@@ -28,9 +28,9 @@
 
 ## Gameplay & Screenshots
 
-https://github.com/user-attachments/assets/a5020b9e-22e4-428f-b068-8a4f3b193fea
+https://github.com/user-attachments/assets/b07bba7c-2aff-4f63-a412-863d3d63ccd6
 
-<sub><b>34s gameplay highlight (720p with sound):</b> Arcane+Fire Mines, Fire Spray &amp; Area Nova, Shield Barrier beam reflection, <code>WET</code> + Lightning self-shock, Self-Heal, Charged Earth Boulder, Wards, Haste afterimage trail, Chain Lightning, and Arcane+Lightning / Arcane+Fire beams.</sub>
+<sub><b>33s gameplay highlight (720p with sound):</b> Arcane+Fire Mines, Fire Spray &amp; Area Nova, Shield Barrier beam reflection, <code>WET</code> + Lightning self-shock, Self-Heal, Charged Earth Boulder, Wards, Haste afterimage trail, Chain Lightning, and Arcane+Lightning / Arcane+Fire beams.</sub>
 
 <table>
   <tr>
